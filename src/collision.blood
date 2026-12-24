@@ -306,7 +306,7 @@ pub fn steer_crowd_around_obstacles(
             let px: f32 = props[b + PF_X]
             let pz: f32 = props[b + PF_Z]
             let kind: u32 = props[b + PF_KIND].to_u32()
-            let prad: f32 = if kind == PRK_BENCH { props[b + PF_RADIUS] + 1.15 } else if kind == PRK_CAFE || kind == PRK_CART { props[b + PF_RADIUS] + 0.88 } else { props[b + PF_RADIUS] }
+            let prad: f32 = if kind == PRK_BENCH { props[b + PF_RADIUS] + 1.15 } else if kind == PRK_CAFE || kind == PRK_CART { props[b + PF_RADIUS] + 0.88 } else if kind == PRK_LAMP { 1.65 } else { props[b + PF_RADIUS] }
             let avoid_r: f32 = prad + 1.55
             let dx: f32 = ox - px
             let dz: f32 = oz - pz
@@ -403,7 +403,8 @@ pub fn resolve_crowd_obstacles(
                 let (nxp, nzp, _, _, hit) = push_out_aabb(x, z, agent_r + 0.24, px, pz, hw_b, hd_b)
                 if hit { x = nxp; z = nzp }
             } else if kind == PRK_LAMP {
-                let (nxp, nzp, _, _, hit) = push_out_circle(x, z, agent_r + 0.16, px, pz, 0.52)
+                // Generous clearance around lamp posts so geese/animals NEVER clip through lamp shafts or lanterns!
+                let (nxp, nzp, _, _, hit) = push_out_circle(x, z, agent_r + 0.35, px, pz, 1.15)
                 if hit { x = nxp; z = nzp }
             } else if kind == PRK_CAFE || kind == PRK_CART {
                 let prad: f32 = props[b + PF_RADIUS] + 0.78

@@ -205,14 +205,14 @@ priv fn spawn_blood_stream_chain(
     let n_gen: noise.Noise = noise.Noise { seed: std.f32.to_bits(state[ST_NOISE_SEED]) }
     let elapsed: f32 = state[ST_ELAPSED]
     // Organic fluid jet strictly human-proportioned (max 4.6m span — NEVER 30m spiky neon bursts erupting at skyscraper scale!)
-    let max_emit_d: f32 = if hr > 6.5 { hr * 1.24 + 1.8 } else { hr * 1.68 + 2.2 }
+    let max_emit_d: f32 = if hr > 15.0 { hr * 1.24 + 1.8 } else if hr > 6.5 { hr * 1.52 + 2.2 } else { hr * 1.68 + 2.2 }
     if d > max_emit_d { return }
-    let count: u64 = if hr > 6.5 {
+    let count: u64 = if hr > 15.0 {
         clamp_f32((segs + 4).to_f32(), 8.0, 14.0).to_u64()
     } else {
         clamp_f32((segs * 2 + 6).to_f32(), 14.0, 26.0).to_u64()
     }
-    let span: f32 = min_f32(d * 0.88, clamp_f32(hr * 0.42 + 1.55, 1.4, 4.4))
+    let span: f32 = min_f32(d * 0.88, clamp_f32(hr * 0.44 + 1.55, 1.4, 5.4))
 
     let i: u64 = 0
     while i < count {
@@ -717,10 +717,10 @@ pub fn step_sim(
     if phase == PHASE_TITLE {
         state[ST_ELAPSED] = state[ST_ELAPSED] + dt
         let a: f32 = state[ST_ELAPSED] * 0.14
-        // Frame camera slightly south so the central fountain sits proudly BELOW the top title banner!
+        // Frame camera slightly south with telephoto diorama distance (1.20x matching CAM_FOCAL=648) so lamps stand crisp & vertical!
         let _ = advance_state_spring(mut state, ST_CAM_X, ST_CAM_VX, cos_f32(a) * 2.2, motion.CAMERA.enter, dt, 0.005)
         let _ = advance_state_spring(mut state, ST_CAM_Z, ST_CAM_VZ, 2.2 + sin_f32(a) * 1.4, motion.CAMERA.enter, dt, 0.005)
-        let _ = advance_state_spring(mut state, ST_CAM_DIST, ST_CAM_VDIST, 22.0, motion.CAMERA.enter, dt, 0.005)
+        let _ = advance_state_spring(mut state, ST_CAM_DIST, ST_CAM_VDIST, 26.4, motion.CAMERA.enter, dt, 0.005)
         let th_x: f32 = state[ST_HX]
         let th_z: f32 = state[ST_HZ]
         let ci: u64 = 0
@@ -762,36 +762,40 @@ pub fn step_sim(
             }
             tsi += 1
         }
-        let ta: u64 = 0
-        while ta < t_n {
-            let bi: u64 = t_ids[ta] * CROWD_STRIDE
-            let xi: f32 = crowd[bi + CF_X]
-            let zi: f32 = crowd[bi + CF_Z]
-            let tb: u64 = ta + 1
-            while tb < t_n {
-                let bj: u64 = t_ids[tb] * CROWD_STRIDE
-                let dx: f32 = xi - crowd[bj + CF_X]
-                let dz: f32 = zi - crowd[bj + CF_Z]
-                if abs_f32(dx) < 1.50 && abs_f32(dz) < 1.50 {
-                    let d2: f32 = dx * dx + dz * dz
-                    if d2 < 1.50 * 1.50 {
-                        let d: f32 = sqrt_f32(d2) + 0.001
-                        let push: f32 = (1.50 - d) * 0.52
-                        let nx: f32 = if d > 0.01 { dx / d } else { 1.0 }
-                        let nz: f32 = if d > 0.01 { dz / d } else { 0.0 }
-                        xi += nx * push; zi += nz * push
-                        crowd[bj + CF_X] = crowd[bj + CF_X] - nx * push
-                        crowd[bj + CF_Z] = crowd[bj + CF_Z] - nz * push
+        let t_pass: u32 = 0
+        while t_pass < 2 {
+            let ta: u64 = 0
+            while ta < t_n {
+                let bi: u64 = t_ids[ta] * CROWD_STRIDE
+                let xi: f32 = crowd[bi + CF_X]
+                let zi: f32 = crowd[bi + CF_Z]
+                let tb: u64 = ta + 1
+                while tb < t_n {
+                    let bj: u64 = t_ids[tb] * CROWD_STRIDE
+                    let dx: f32 = xi - crowd[bj + CF_X]
+                    let dz: f32 = zi - crowd[bj + CF_Z]
+                    if abs_f32(dx) < 1.72 && abs_f32(dz) < 1.72 {
+                        let d2: f32 = dx * dx + dz * dz
+                        if d2 < 1.72 * 1.72 {
+                            let d: f32 = sqrt_f32(d2) + 0.001
+                            let push: f32 = (1.72 - d) * 0.54
+                            let nx: f32 = if d > 0.01 { dx / d } else { 1.0 }
+                            let nz: f32 = if d > 0.01 { dz / d } else { 0.0 }
+                            xi += nx * push; zi += nz * push
+                            crowd[bj + CF_X] = crowd[bj + CF_X] - nx * push
+                            crowd[bj + CF_Z] = crowd[bj + CF_Z] - nz * push
+                        }
                     }
+                    tb += 1
                 }
-                tb += 1
+                let ki: u32 = crowd[bi + CF_KIND].to_u32()
+                let ari: f32 = if ki == CK_PED { 0.58 } else { 0.48 }
+                let (fx, fz) = resolve_crowd_obstacles(xi, zi, ari, bldgs, bl_cnt, vehs, vh_cnt, props, pr_cnt)
+                crowd[bi + CF_X] = fx
+                crowd[bi + CF_Z] = fz
+                ta += 1
             }
-            let ki: u32 = crowd[bi + CF_KIND].to_u32()
-            let ari: f32 = if ki == CK_PED { 0.56 } else { 0.42 }
-            let (fx, fz) = resolve_crowd_obstacles(xi, zi, ari, bldgs, bl_cnt, vehs, vh_cnt, props, pr_cnt)
-            crowd[bi + CF_X] = fx
-            crowd[bi + CF_Z] = fz
-            ta += 1
+            t_pass += 1
         }
         if (input_mask & IN_START) != 0 {
             state[ST_PHASE] = PHASE_PLAY.to_f32()
@@ -950,9 +954,9 @@ pub fn step_sim(
     state[ST_HVX] = out_hvx
     state[ST_HVZ] = out_hvz
 
-    // Juicy spring camera (`pkg/motion`) + organic procedural wiggle shake (`pkg/noise`)!
-    let slowmo_zoom_punch: f32 = if time_scale < 0.85 { (1.0 - time_scale) * 2.2 } else { 0.0 }
-    let target_dist: f32 = max_f32(12.5, 13.5 + hr * 4.85 - slowmo_zoom_punch)
+    // Juicy spring telephoto diorama camera (`pkg/motion`, 1.20x distance matching CAM_FOCAL=648) + procedural wiggle shake!
+    let slowmo_zoom_punch: f32 = if time_scale < 0.85 { (1.0 - time_scale) * 2.4 } else { 0.0 }
+    let target_dist: f32 = max_f32(15.0, (13.5 + hr * 4.85) * 1.20 - slowmo_zoom_punch)
     let cam_follow_s: motion.Spring = motion.Spring { duration: 0.42, bounce: 0.06 }
     let cam_zoom_s: motion.Spring = motion.Spring { duration: 0.90, bounce: 0.14 }
     let _ = advance_state_spring(mut state, ST_CAM_DIST, ST_CAM_VDIST, target_dist, cam_zoom_s, dt, 0.005)
@@ -1069,14 +1073,16 @@ pub fn step_sim(
                         dir_x * 3.8 - tang_x * 4.2, 5.4 + state_rand(mut state) * 2.4, dir_z * 3.8 - tang_z * 4.2,
                         0.36, 0.095, 0.07, if kind == CK_PED { pants_col } else { col }, pack_rgba(58, 46, 42), 200, true,
                     )
-                    if hr < 6.5 {
+                    if hr < 15.0 {
                         spawn_blood_stream_chain(
                             mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, mut blood_grid,
-                            nx, oy + 0.9, nz, hx, hz, hr, 14, 1.35, -0.65, true,
+                            nx, oy + 0.9, nz, hx, hz, hr, if hr > 6.5 { 10 } else { 14 }, 1.25, -0.85, true,
                         )
-                        spawn_intestine_rope(mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, nx, oy + 0.85, nz, hx, hz, 14, elapsed * 8.0 + ci.to_f32())
+                        if hr < 6.5 {
+                            spawn_intestine_rope(mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, nx, oy + 0.85, nz, hx, hz, 14, elapsed * 8.0 + ci.to_f32())
+                        }
                     } else {
-                        // At building/skyscraper scale, deposit grounded crimson street smears (NO disconnected floating red twigs from invisible 2px peds!)
+                        // At skyscraper scale, deposit grounded crimson street smears (NO disconnected floating red twigs from invisible 2px peds!)
                         splat_blood_grid(mut blood_grid, nx, nz, 0.34)
                     }
                     state[ST_SCORE] = state[ST_SCORE] + 35.0 * max_f32(1.0, state[ST_MULT])
@@ -1212,8 +1218,8 @@ pub fn step_sim(
         ci += 1
     }
 
-    // Fast O(K^2) local personal-space crowd separation over ALL visible park/street agents including dogs & geese (K <= 384)!
-    if state[ST_CAM_DIST] < 48.0 {
+    // Fast 2-pass O(K^2) personal-space separation over ALL visible park/street agents including dogs & geese (ZERO overlaps!)
+    if state[ST_CAM_DIST] < 58.0 {
         let vis_ids: [u64; 384] = [0; 384]
         let vis_n: u64 = 0
         let si: u64 = 0
@@ -1221,43 +1227,47 @@ pub fn step_sim(
             let bi: u64 = si * CROWD_STRIDE
             let sti: u32 = crowd[bi + CF_STATE].to_u32()
             if (sti == ES_INTACT || sti == ES_FLEEING)
-                && abs_f32(crowd[bi + CF_X] - cam_tx) < 30.0
-                && abs_f32(crowd[bi + CF_Z] - cam_tz) < 30.0 {
+                && abs_f32(crowd[bi + CF_X] - cam_tx) < 32.0
+                && abs_f32(crowd[bi + CF_Z] - cam_tz) < 32.0 {
                 vis_ids[vis_n] = si
                 vis_n += 1
             }
             si += 1
         }
-        let a: u64 = 0
-        while a < vis_n {
-            let bi: u64 = vis_ids[a] * CROWD_STRIDE
-            let xi: f32 = crowd[bi + CF_X]
-            let zi: f32 = crowd[bi + CF_Z]
-            let b_idx: u64 = a + 1
-            while b_idx < vis_n {
-                let bj: u64 = vis_ids[b_idx] * CROWD_STRIDE
-                let dx: f32 = xi - crowd[bj + CF_X]
-                let dz: f32 = zi - crowd[bj + CF_Z]
-                if abs_f32(dx) < 1.48 && abs_f32(dz) < 1.48 {
-                    let d2: f32 = dx * dx + dz * dz
-                    if d2 < 1.48 * 1.48 {
-                        let d: f32 = sqrt_f32(d2) + 0.001
-                        let push: f32 = (1.48 - d) * 0.52
-                        let nx: f32 = if d > 0.01 { dx / d } else { 1.0 }
-                        let nz: f32 = if d > 0.01 { dz / d } else { 0.0 }
-                        xi += nx * push; zi += nz * push
-                        crowd[bj + CF_X] = crowd[bj + CF_X] - nx * push
-                        crowd[bj + CF_Z] = crowd[bj + CF_Z] - nz * push
+        let v_pass: u32 = 0
+        while v_pass < 2 {
+            let a: u64 = 0
+            while a < vis_n {
+                let bi: u64 = vis_ids[a] * CROWD_STRIDE
+                let xi: f32 = crowd[bi + CF_X]
+                let zi: f32 = crowd[bi + CF_Z]
+                let b_idx: u64 = a + 1
+                while b_idx < vis_n {
+                    let bj: u64 = vis_ids[b_idx] * CROWD_STRIDE
+                    let dx: f32 = xi - crowd[bj + CF_X]
+                    let dz: f32 = zi - crowd[bj + CF_Z]
+                    if abs_f32(dx) < 1.72 && abs_f32(dz) < 1.72 {
+                        let d2: f32 = dx * dx + dz * dz
+                        if d2 < 1.72 * 1.72 {
+                            let d: f32 = sqrt_f32(d2) + 0.001
+                            let push: f32 = (1.72 - d) * 0.54
+                            let nx: f32 = if d > 0.01 { dx / d } else { 1.0 }
+                            let nz: f32 = if d > 0.01 { dz / d } else { 0.0 }
+                            xi += nx * push; zi += nz * push
+                            crowd[bj + CF_X] = crowd[bj + CF_X] - nx * push
+                            crowd[bj + CF_Z] = crowd[bj + CF_Z] - nz * push
+                        }
                     }
+                    b_idx += 1
                 }
-                b_idx += 1
+                let ki: u32 = crowd[bi + CF_KIND].to_u32()
+                let ari: f32 = if ki == CK_PED { 0.58 } else { 0.48 }
+                let (fx, fz) = resolve_crowd_obstacles(xi, zi, ari, bldgs, bl_cnt, vehs, vh_cnt, props, pr_cnt)
+                crowd[bi + CF_X] = fx
+                crowd[bi + CF_Z] = fz
+                a += 1
             }
-            let ki: u32 = crowd[bi + CF_KIND].to_u32()
-            let ari: f32 = if ki == CK_PED { 0.56 } else { 0.42 }
-            let (fx, fz) = resolve_crowd_obstacles(xi, zi, ari, bldgs, bl_cnt, vehs, vh_cnt, props, pr_cnt)
-            crowd[bi + CF_X] = fx
-            crowd[bi + CF_Z] = fz
-            a += 1
+            v_pass += 1
         }
     }
 
@@ -1548,10 +1558,17 @@ pub fn step_sim(
                         )
                         ri += 1
                     }
-                    // Crisp faceted low-poly demolition dust puffs around fracturing building bases!
-                    spawn_debris(mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, ox + dir_x * rad * 0.45, bh * 0.26, oz + dir_z * rad * 0.45, min_f32(rad * 0.36, 4.0), pack_rgba(242, 236, 224), pack_rgba(218, 214, 206), 14)
-                    // Tangentially curving orbital crimson stream strictly at the collapsing building base (never straight empty-road twigs!)
-                    spawn_blood_stream_chain(mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, mut blood_grid, ox + dir_x * rad * 0.62, 0.65, oz + dir_z * rad * 0.62, hx, hz, hr, 7, 0.65, 1.25, false)
+                    // Crisp warm-cream low-poly dust puffs + vivid curving crimson streams from crushed occupied house/building interiors!
+                    spawn_debris(mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, ox + dir_x * rad * 0.48, bh * 0.24, oz + dir_z * rad * 0.48, min_f32(rad * 0.30, 3.2), pack_rgba(248, 240, 224), pack_rgba(232, 224, 210), 10)
+                    // Tangentially curving orbital crimson ribbons pouring from the visible street-side of crushed houses (lives up to BLOODLUST!)
+                    let b_segs: u64 = if kind >= BK_MIDRISE { 8 } else { 12 }
+                    let emit_x: f32 = ox + dir_x * rad * 0.22
+                    let emit_z: f32 = oz + dir_z * rad * 0.22
+                    spawn_blood_stream_chain(mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, mut blood_grid, emit_x, 0.85, emit_z, hx, hz, hr, b_segs, 1.05, 1.35, false)
+                    if kind < BK_MIDRISE {
+                        splat_blood_grid(mut blood_grid, emit_x, emit_z, 0.75)
+                        spawn_blood_stream_chain(mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, mut blood_grid, emit_x + tang_x * 2.2, 0.78, emit_z + tang_z * 2.2, hx, hz, hr, 11, 0.95, -1.25, false)
+                    }
                     // Extra glass window & concrete floor-slab cascade for skyscrapers (concrete buildings shed rubble & dust, NOT giant red roof paint!)
                     if kind >= BK_MIDRISE {
                         spawn_chunk(
@@ -1580,6 +1597,13 @@ pub fn step_sim(
                         clamp_f32(bw * 0.17, 1.2, 2.5), clamp_f32(bh * 0.08, 0.85, 1.8), clamp_f32(bd * 0.15, 1.0, 2.2),
                         c1, brick_c, 165, false,
                     )
+                    // Keep vivid swirling crimson gore pouring visibly over the southern sidewalk edge of crushed suburban houses!
+                    if kind < BK_MIDRISE && ((frame_u + bi.to_u32()) % 10) == 0 {
+                        let ex2: f32 = ox + dir_x * rad * 0.62
+                        let ez2: f32 = oz + dir_z * rad * 0.62 + 2.2
+                        splat_blood_grid(mut blood_grid, ex2, ez2, 0.65)
+                        spawn_blood_stream_chain(mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, mut blood_grid, ex2, 2.2, ez2, hx, hz, hr, 12, 1.25, 1.25, false)
+                    }
                 }
 
                 // Hold foundation near lip while ripping apart, then drag collapsed core in!
@@ -1731,8 +1755,9 @@ pub fn step_sim(
             let ny: f32 = py + vy * sdt
             let life: u32 = meta_life(m)
             if d >= hr * 0.96 && ny <= 0.14 {
-                // Compact directional splatter onto ground grid (zero rolling balls!)
-                splat_blood_grid(mut blood_grid, px, pz, 0.20)
+                // Balanced directional splatter onto ground grid (keeps car crosswalks crisp instead of oversized syrup lakes!)
+                let dep_amt: f32 = if hr > 3.2 && hr < 8.0 { 0.085 } else { 0.18 }
+                splat_blood_grid(mut blood_grid, px, pz, dep_amt)
                 p_meta[i] = 0
             } else if d < hr * 0.62 || ny < -hr * 0.48 || d > (if hr > 6.5 { hr * 1.30 + 2.2 } else { hr * 1.68 + 2.6 }) || life <= 1 {
                 p_meta[i] = 0

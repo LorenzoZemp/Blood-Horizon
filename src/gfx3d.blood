@@ -1,9 +1,9 @@
 namespace blood_horizon
 
-// Fixed tilted top-down camera pitch (~52 deg down) & HD focal length
+// Fixed tilted top-down camera pitch (~52 deg down) & telephoto miniature-diorama focal length (zero wide-FOV lamp lean!)
 pub const CAM_COS_P: f32 = 0.61566
 pub const CAM_SIN_P: f32 = 0.78801
-pub const CAM_FOCAL: f32 = 540.0
+pub const CAM_FOCAL: f32 = 648.0
 
 /// Smooth curved 3D vertex spaghettification toward the black hole!
 pub fn warp_spaghetti(
