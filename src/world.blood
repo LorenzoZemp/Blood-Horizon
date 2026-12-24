@@ -402,6 +402,9 @@ pub fn build_world(
                 pr_cur = add_prop(mut props, pr_cur, bcx - 5.2, bcz - 0.4, 1.15, 2.3, PRK_CAFE, palette_shirt(bx_i * 7 + bz_i), 0.0)
                 pr_cur = add_prop(mut props, pr_cur, bcx + 5.2, bcz + 0.4, 0.95, 3.1, PRK_TREE, pack_rgba(104, 186, 98), (bx_i + bz_i * 2).to_f32())
                 pr_cur = add_prop(mut props, pr_cur, bcx, bcz + 11.8, 0.82, 1.0, PRK_BENCH, pack_rgba(182, 124, 68), 0.0)
+                pr_cur = add_prop(mut props, pr_cur, bcx - 7.8, bcz - 11.4, 0.82, 1.0, PRK_BENCH, pack_rgba(182, 124, 68), 0.0)
+                pr_cur = add_prop(mut props, pr_cur, bcx + 8.2, bcz - 11.4, 0.98, 3.2, PRK_TREE, pack_rgba(104, 188, 96), (bx_i * 5 + bz_i).to_f32())
+                pr_cur = add_prop(mut props, pr_cur, bcx - 11.8, bcz - 11.4, 0.36, 1.0, PRK_HYDRANT, pack_rgba(232, 42, 48), 0.0)
                 if ((bx_i + bz_i) & 1) == 0 {
                     pr_cur = add_prop(mut props, pr_cur, bcx, bcz - 11.8, 1.25, 2.3, PRK_CAFE, palette_shirt(bx_i * 5 + bz_i), 0.0)
                 } else {
@@ -465,6 +468,8 @@ pub fn build_world(
                 pr_cur = add_prop(mut props, pr_cur, bcx + 7.8, bcz + 5.6, 0.45, 3.6, PRK_LAMP, pack_rgba(255, 240, 172), 0.0)
                 pr_cur = add_prop(mut props, pr_cur, bcx - 11.5, bcz - 11.0, 0.96, 3.2, PRK_TREE, pack_rgba(98, 178, 92), bz_i.to_f32())
                 pr_cur = add_prop(mut props, pr_cur, bcx + 11.5, bcz + 11.2, 1.20, 2.2, PRK_CAFE, palette_shirt(bx_i + bz_i * 3), 0.0)
+                pr_cur = add_prop(mut props, pr_cur, bcx - 6.2, bcz - 11.5, 0.82, 1.0, PRK_BENCH, pack_rgba(182, 124, 68), 0.0)
+                pr_cur = add_prop(mut props, pr_cur, bcx + 7.2, bcz - 11.5, 0.95, 3.1, PRK_TREE, pack_rgba(108, 190, 98), (bx_i + bz_i * 3).to_f32())
             } else if ring_dist < 180.0 {
                 // Mid-rise apartments (14-28m)
                 let lot: u32 = 0

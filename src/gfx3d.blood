@@ -155,6 +155,15 @@ pub fn draw_tri_world(
             col = lerp_rgba(col, fog_col, fog_t)
         }
     }
+    // Universal Event-Horizon Abyssal Darkening: ANY plunging geometry crossing below ground (y < 0.08)
+    // gets a subtle violet-crimson horizon rim whisper and darkens smoothly into the pitch-black void!
+    let avg_y_tri: f32 = (y0 + y1 + y2) * 0.333333
+    if avg_y_tri < 0.08 {
+        let hr_d: f32 = max_f32(1.0, state[ST_RADIUS])
+        let depth_t: f32 = clamp_f32((0.08 - avg_y_tri) / max_f32(1.05, hr_d * 0.34), 0.0, 1.0)
+        let void_tint: u32 = if depth_t < 0.28 { pack_rgba(68, 16, 94) } else { pack_rgba(5, 2, 11) }
+        col = lerp_rgba(col, void_tint, clamp_f32(depth_t * 0.94, 0.0, 0.94))
+    }
 
     let inv_area: f32 = 1.0 / area
     let sign: f32 = if area > 0.0 { 1.0 } else { -1.0 }
@@ -766,12 +775,17 @@ pub fn draw_human_3d(
     draw_limb_4(mut fb_raw, mut zbuf, mut state, rx0, oy + 0.62, rz0, rx1, oy + 0.08, rz1, 0.10, 0.075, pants_col, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
     draw_lowpoly_sphere_3d(mut fb_raw, mut zbuf, mut state, rx1 + cs * 0.05, oy + 0.06, rz1 + sn * 0.05, 0.09, 0.06, 0.11, shoe_col, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
 
-    // 2) Plump tapered sweater torso + cream collar (blood-stained as tearing progresses)
-    let tx: f32 = ox + cs * lean
-    let tz: f32 = oz + sn * lean
+    // 2) Plump tapered sweater torso + cream collar (strongly tilts headlong into the black hole when pulled!)
+    let pull_dx: f32 = hole_x - ox
+    let pull_dz: f32 = hole_z - oz
+    let pull_d: f32 = sqrt_f32(pull_dx * pull_dx + pull_dz * pull_dz) + 0.01
+    let dive_k: f32 = if is_pull { 0.48 + tear * 0.62 } else { 0.0 }
+    let tx: f32 = ox + cs * lean + (pull_dx / pull_d) * dive_k
+    let tz: f32 = oz + sn * lean + (pull_dz / pull_d) * dive_k
+    let head_drop: f32 = if is_pull { dive_k * 0.58 } else { 0.0 }
     let torso_c: u32 = if tear > 0.20 { lerp_rgba(shirt_col, wound_c, clamp_f32((tear - 0.20) * 0.85, 0.0, 0.65)) } else { shirt_col }
-    draw_frustum_6(mut fb_raw, mut zbuf, mut state, ox, oy + 0.56, oz, 0.22, 0.18, tx, oy + 1.28, tz, 0.26, 0.20, cs, sn, torso_c, true, true, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
-    draw_frustum_6(mut fb_raw, mut zbuf, mut state, tx, oy + 1.24, tz, 0.18, 0.15, tx, oy + 1.36, tz, 0.14, 0.12, cs, sn, if tear > 0.65 { wound_c } else { pack_rgba(248, 240, 224) }, true, false, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
+    draw_frustum_6(mut fb_raw, mut zbuf, mut state, ox, oy + 0.56, oz, 0.22, 0.18, tx, oy + 1.28 - head_drop * 0.65, tz, 0.26, 0.20, cs, sn, torso_c, true, true, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
+    draw_frustum_6(mut fb_raw, mut zbuf, mut state, tx, oy + 1.24 - head_drop * 0.65, tz, 0.18, 0.15, tx, oy + 1.36 - head_drop * 0.72, tz, 0.14, 0.12, cs, sn, if tear > 0.65 { wound_c } else { pack_rgba(248, 240, 224) }, true, false, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
 
     // 3) Articulated arms (left arm rips off at tear >= 0.26, right arm at tear >= 0.52)
     let slx: f32 = tx - rx * 0.24
@@ -1526,6 +1540,8 @@ pub fn draw_chunk_3d(
     } else if kind == CHK_ROOF {
         draw_pitched_roof_3d(mut fb_raw, mut zbuf, mut state, ox, max_f32(0.12, oy), oz, sx, sy, sz, col1, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
     } else if kind == CHK_FOLIAGE {
+        // Snapped uprooted tree crown WITH attached brown wooden trunk stub (never reads as a floating pink cotton-candy ball!)
+        draw_limb_4(mut fb_raw, mut zbuf, mut state, ox - dx * 1.45, max_f32(0.08, oy - dy * 1.25 - sy * 0.35), oz - dz * 1.45, ox, max_f32(sy * 0.55, oy), oz, max_f32(0.16, sx * 0.28), max_f32(0.12, sx * 0.22), pack_rgba(124, 84, 52), fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
         draw_lowpoly_sphere_3d(mut fb_raw, mut zbuf, mut state, ox, max_f32(sy * 0.6, oy), oz, sx, sy, sz, col1, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
     } else if kind == CHK_GLASS {
         // Framed low-poly window sash (cream frame + inset sky-cyan glass pane, NEVER a flat sticky-note square!)

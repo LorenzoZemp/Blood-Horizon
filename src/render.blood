@@ -275,12 +275,14 @@ priv fn render_raycast_ground(
     let inv_f: f32 = 1.0 / CAM_FOCAL
     let r_hole: f32 = hr * (1.0 + clamp_f32(gulp, 0.0, 0.45) * 0.10)
     let r_hole2: f32 = r_hole * r_hole
-    let shimmer_w: f32 = clamp_f32(r_hole * 0.14, 0.12, 1.55)
+    let r_lens_w: f32 = r_hole * (2.45 + chaos * 0.35)
+    let r_lens_w2: f32 = r_lens_w * r_lens_w
+    let shimmer_w: f32 = clamp_f32(r_hole * 0.052, 0.055, 0.42)
     let r_shim: f32 = r_hole + shimmer_w
     let r_shim2: f32 = r_shim * r_shim
     let void_c: u32 = pack_rgba(3, 1, 7)
-    let violet_rim: u32 = pack_rgba(78, 22, 128)
-    let crimson_rim: u32 = pack_rgba(168, 16, 46)
+    let violet_rim: u32 = pack_rgba(116, 36, 196)
+    let crimson_rim: u32 = pack_rgba(218, 22, 62)
 
     let sy: u64 = 0
     while sy < FB_H {
@@ -302,7 +304,7 @@ priv fn render_raycast_ground(
             let wz: f32 = cam_z + rz * t
             let dz_h: f32 = wz - hz
             let dz_h2: f32 = dz_h * dz_h
-            let row_near_hole: bool = dz_h2 < r_shim2
+            let row_near_lens: bool = dz_h2 < r_lens_w2
             let cz: f32 = t
             let fog_t: f32 = clamp_f32((cz - cam_dist * 1.05) / (cam_dist * 2.4), 0.0, if chaos > 0.28 { 0.44 } else { 0.30 })
             let wx_step: f32 = inv_f * t
@@ -310,34 +312,51 @@ priv fn render_raycast_ground(
             let sx: u64 = 0
             while sx < FB_W {
                 let in_void: bool = false
-                if row_near_hole {
-                    let dx_h: f32 = wx - hx
-                    let d2_h: f32 = dx_h * dx_h + dz_h2
-                    if d2_h < r_hole2 {
-                        // PURE OBSIDIAN-VOID EVENT HORIZON (True 3D depth so shearing towers/cars/blood plunge into the void!)
-                        let d_h: f32 = sqrt_f32(d2_h)
+                let eval_wx: f32 = wx
+                let eval_wz: f32 = wz
+                let d2_h_cur: f32 = r_lens_w2 + 1.0
+                let dx_h_cur: f32 = 0.0
+                if row_near_lens {
+                    dx_h_cur = wx - hx
+                    d2_h_cur = dx_h_cur * dx_h_cur + dz_h2
+                    if d2_h_cur < r_hole2 {
+                        // PURE OBSIDIAN-VOID EVENT HORIZON (razor-tight relativistic photon rim, true 3D abyss depth!)
+                        let d_h: f32 = sqrt_f32(d2_h_cur)
                         let rn: f32 = d_h / max_f32(0.05, r_hole)
                         let vc: u32 = void_c
-                        if rn > 0.90 {
-                            let ang_v: f32 = atan2_f32(dz_h, dx_h)
+                        if rn > 0.93 {
+                            let ang_v: f32 = atan2_f32(dz_h, dx_h_cur)
                             let sw_v: f32 = 0.5 + 0.5 * sin_f32(ang_v * 3.0 - elapsed * 4.4 + sin_f32(ang_v * 2.0 + elapsed * 2.2) * 0.6)
-                            let rim_t: f32 = smoothstep_f32(0.90, 1.0, rn)
+                            let rim_t: f32 = smoothstep_f32(0.93, 1.0, rn)
                             let shim_c: u32 = lerp_rgba(violet_rim, crimson_rim, sw_v * (0.45 + chaos * 0.45))
-                            vc = lerp_rgba(void_c, shim_c, rim_t * rim_t * (0.48 + chaos * 0.22))
+                            vc = lerp_rgba(void_c, shim_c, rim_t * rim_t * (0.58 + chaos * 0.20))
                         }
                         fb_raw[row_off + sx] = vc
                         zbuf[row_off + sx] = t + r_hole * 2.4
                         in_void = true
+                    } else if d2_h_cur < r_lens_w2 {
+                        // TRUE ANALYTICAL WORLD-SPACE GRAVITATIONAL LENSING (ZERO blur! Crisp bent tiles, grass stripes, crosswalks & lanes!)
+                        let d_h: f32 = sqrt_f32(d2_h_cur)
+                        let u_l: f32 = clamp_f32(1.0 - (d_h - r_hole) / max_f32(0.1, r_lens_w - r_hole), 0.0, 1.0)
+                        let u2: f32 = u_l * u_l
+                        let bend: f32 = u2 * (0.36 + chaos * 0.18)
+                        let swirl_a: f32 = u2 * u_l * (0.28 + chaos * 0.16)
+                        let cs_l: f32 = cos_f32(swirl_a); let sn_l: f32 = sin_f32(swirl_a)
+                        let rx_l: f32 = dx_h_cur * cs_l - dz_h * sn_l
+                        let rz_l: f32 = dx_h_cur * sn_l + dz_h * cs_l
+                        let r_scale: f32 = 1.0 + bend
+                        eval_wx = hx + rx_l * r_scale
+                        eval_wz = hz + rz_l * r_scale
                     }
                 }
                 if !in_void {
-                    let col: u32 = shade_ground_px(wx, wz, elapsed, chaos)
+                    let col: u32 = shade_ground_px(eval_wx, eval_wz, elapsed, chaos)
                     if !is_title {
-                        let bval: f32 = sample_blood_bilinear(blood_grid, wx, wz)
+                        let bval: f32 = sample_blood_bilinear(blood_grid, eval_wx, eval_wz)
                         if bval > 0.20 {
-                            let s1: f32 = sin_f32(wx * 1.25 + cos_f32(wz * 1.15) * 2.2) * cos_f32(wz * 1.30 - sin_f32(wx * 1.10) * 2.0)
-                            let s2: f32 = sin_f32(wx * 2.75 - wz * 2.45 + s1 * 1.8) * cos_f32(wz * 2.90 + wx * 2.15)
-                            let s3: f32 = sin_f32(wx * 5.20 + wz * 4.80) * 0.5
+                            let s1: f32 = sin_f32(eval_wx * 1.25 + cos_f32(eval_wz * 1.15) * 2.2) * cos_f32(eval_wz * 1.30 - sin_f32(eval_wx * 1.10) * 2.0)
+                            let s2: f32 = sin_f32(eval_wx * 2.75 - eval_wz * 2.45 + s1 * 1.8) * cos_f32(eval_wz * 2.90 + eval_wx * 2.15)
+                            let s3: f32 = sin_f32(eval_wx * 5.20 + eval_wz * 4.80) * 0.5
                             let b_eff: f32 = bval + s1 * 0.19 + s2 * 0.11 + s3 * 0.045
                             if b_eff > 0.56 {
                                 // Flat, crisp grounded crimson puddle hugging the terrain (never puffy gel!)
@@ -360,22 +379,17 @@ priv fn render_raycast_ground(
                             }
                         }
                     }
-                    // Faint, sleek dark-violet/crimson event-horizon spacetime rim shimmer right outside the horizon!
-                    if row_near_hole {
-                        let dx_h: f32 = wx - hx
-                        let d2_h: f32 = dx_h * dx_h + dz_h2
-                        if d2_h < r_shim2 {
-                            let d_h: f32 = sqrt_f32(d2_h)
-                            let dr: f32 = d_h - r_hole
-                            let u_s: f32 = clamp_f32(1.0 - dr / max_f32(0.05, shimmer_w), 0.0, 1.0)
-                            let ang_g: f32 = atan2_f32(dz_h, dx_h)
-                            let wave_s: f32 = 0.5 + 0.5 * sin_f32(ang_g * 3.0 - elapsed * 4.4 + cos_f32(ang_g * 5.0 + elapsed * 3.1) * 0.4)
-                            let rim_col: u32 = lerp_rgba(violet_rim, crimson_rim, wave_s * (0.45 + chaos * 0.45))
-                            // Crisp dark-void velvet border transitioning into a subtle dark-violet/crimson cosmic shimmer!
-                            let dark_edge: f32 = u_s * u_s * u_s * 0.48
-                            col = lerp_rgba(col, pack_rgba(16, 6, 26), dark_edge)
-                            col = add_glow_rgba(col, rim_col, u_s * u_s * (0.28 + 0.26 * wave_s + chaos * 0.14))
-                        }
+                    // Razor-tight, menacing relativistic photon-rim shimmer right at the obsidian boundary (ZERO fuzzy wide purple aura!)
+                    if d2_h_cur < r_shim2 {
+                        let d_h: f32 = sqrt_f32(d2_h_cur)
+                        let dr: f32 = d_h - r_hole
+                        let u_s: f32 = clamp_f32(1.0 - dr / max_f32(0.03, shimmer_w), 0.0, 1.0)
+                        let u3: f32 = u_s * u_s * u_s
+                        let ang_g: f32 = atan2_f32(dz_h, dx_h_cur)
+                        let wave_s: f32 = 0.5 + 0.5 * sin_f32(ang_g * 3.0 - elapsed * 4.4 + cos_f32(ang_g * 5.0 + elapsed * 3.1) * 0.4)
+                        let rim_col: u32 = lerp_rgba(violet_rim, crimson_rim, wave_s * (0.45 + chaos * 0.45))
+                        col = lerp_rgba(col, pack_rgba(10, 3, 18), u3 * 0.58)
+                        col = add_glow_rgba(col, rim_col, u3 * (0.42 + 0.34 * wave_s + chaos * 0.16))
                     }
                     if fog_t > 0.02 { col = lerp_rgba(col, atmo_tint, fog_t) }
                     fb_raw[row_off + sx] = col
@@ -722,11 +736,11 @@ pub fn render_frame(
                 let c2: u32 = std.f32.to_bits(bldgs[b + BF_COL2])
                 let raw_spag: f32 = if st == ES_PULLING { bldgs[b + BF_SWALLOW_T] } else { 0.0 }
                 let d_bh: f32 = sqrt_f32((hx - ox) * (hx - ox) + (hz - oz) * (hz - oz)) + 0.01
-                // Proximity edge-collapse lean: buildings hugging the open chasm rim visibly tilt & crack into the pit
-                // (tight reach at downtown scale so outer framing towers stay crisp & showcase varied architecture!)
-                let tilt_reach: f32 = if kind >= BK_MIDRISE { hr * 1.52 + rad * 0.62 } else { hr * 1.95 + rad * 0.72 }
+                // Proximity edge-collapse lean: ONLY towers hugging the immediate event horizon tilt & shear
+                // (keeps outer skyline crisp & leaves the massive obsidian void dramatic and unobstructed!)
+                let tilt_reach: f32 = if kind >= BK_MIDRISE { hr * 1.28 + rad * 0.36 } else { hr * 1.85 + rad * 0.65 }
                 let edge_tilt: f32 = if !is_title && kind <= BK_SKYSCRAPER && hr >= 4.0 && d_bh < tilt_reach {
-                    clamp_f32(1.0 - (d_bh - hr * 0.85) / max_f32(3.2, tilt_reach - hr * 0.85), 0.0, 1.0) * 0.44
+                    clamp_f32(1.0 - (d_bh - hr * 0.85) / max_f32(3.2, tilt_reach - hr * 0.85), 0.0, 1.0) * 0.42
                 } else { 0.0 }
                 let spag: f32 = max_f32(raw_spag, edge_tilt)
                 let dir_bx: f32 = (hx - ox) / d_bh
@@ -820,42 +834,47 @@ pub fn render_frame(
                             }
                         }
                     } else if kind == BK_MIDRISE && !fg_podium && spag > 0.12 {
-                        // VIOLENTLY SHEARING & PANCAKING DOWNTOWN TOWER (3 distinct cracked & sliding floor-stack sections tipping into the chasm!)
-                        let crack_c: u32 = pack_rgba(78, 76, 82)
+                        // VIOLENTLY SHEARING & FUNNELING DOWNTOWN TOWER (darkens & shrinks smoothly into the obsidian void!)
+                        let crack_c: u32 = pack_rgba(52, 48, 58)
                         let h1: f32 = bh * 0.38
-                        let h2: f32 = bh * 0.34
-                        let h3: f32 = bh * 0.28
+                        let h2: f32 = bh * 0.32
+                        let h3: f32 = bh * 0.24
                         let sh_k: f32 = clamp_f32((spag - 0.10) * 1.45, 0.0, 1.0)
-                        // Tier 1: Sinking base leaning inward
-                        let t1x: f32 = ox + dir_bx * sh_k * 1.2
-                        let t1z: f32 = oz + dir_bz * sh_k * 1.2
-                        draw_box_3d(mut fb_raw, mut zbuf, mut state, t1x, oy + h1 * 0.5, t1z, bw * 0.5, h1 * 0.5, bd * 0.5, 1.0, 0.0, crack_c, c1, fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag, 3, false)
+                        let c1_d1: u32 = scale_rgba(c1, 1.0 - sh_k * 0.22)
+                        let c1_d2: u32 = scale_rgba(c1, 1.0 - sh_k * 0.42)
+                        let c2_d2: u32 = scale_rgba(c2, 1.0 - sh_k * 0.35)
+                        // Tier 1: Sinking base leaning & plunging deep into the void
+                        let t1x: f32 = ox + dir_bx * sh_k * 1.4
+                        let t1z: f32 = oz + dir_bz * sh_k * 1.4
+                        let t1y: f32 = oy - sh_k * 3.2
+                        draw_box_3d(mut fb_raw, mut zbuf, mut state, t1x, t1y + h1 * 0.5, t1z, bw * 0.48, h1 * 0.5, bd * 0.48, 1.0, 0.0, crack_c, c1_d1, fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag, 3, false)
                         let fy1: f32 = 3.8
                         while fy1 < h1 - 1.5 {
-                            draw_box_3d(mut fb_raw, mut zbuf, mut state, t1x, oy + fy1, t1z, bw * 0.515, 0.92, bd * 0.515, 1.0, 0.0, c2, c2, fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag, 1, true)
+                            draw_box_3d(mut fb_raw, mut zbuf, mut state, t1x, t1y + fy1, t1z, bw * 0.495, 0.88, bd * 0.495, 1.0, 0.0, c2_d2, c2_d2, fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag, 1, true)
                             fy1 += 5.2
                         }
-                        // Tier 2: Sheared mid-section sliding & twisting sharply toward the chasm!
-                        let tw2: f32 = sh_k * (if (seed & 1) == 0 { 0.22 } else { -0.22 })
+                        // Tier 2: Sheared mid-section funneling & darkening sharply downward into the event horizon!
+                        let tw2: f32 = sh_k * (if (seed & 1) == 0 { 0.24 } else { -0.24 })
                         let cs2: f32 = cos_f32(tw2); let sn2: f32 = sin_f32(tw2)
-                        let t2x: f32 = ox + dir_bx * (1.2 + sh_k * 3.2)
-                        let t2z: f32 = oz + dir_bz * (1.2 + sh_k * 3.2)
-                        let t2y: f32 = oy + h1 + 0.35 - sh_k * 1.4
-                        draw_box_3d(mut fb_raw, mut zbuf, mut state, t2x, t2y + h2 * 0.5, t2z, bw * 0.49, h2 * 0.5, bd * 0.49, cs2, sn2, crack_c, scale_rgba(c1, 0.96), fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag * 1.08, 3, false)
+                        let t2x: f32 = ox + dir_bx * (1.2 + sh_k * 2.8)
+                        let t2z: f32 = oz + dir_bz * (1.2 + sh_k * 2.8)
+                        let t2y: f32 = t1y + h1 - sh_k * 4.2
+                        let s2_sc: f32 = 0.45 - sh_k * 0.07
+                        draw_box_3d(mut fb_raw, mut zbuf, mut state, t2x, t2y + h2 * 0.5, t2z, bw * s2_sc, h2 * 0.5, bd * s2_sc, cs2, sn2, crack_c, c1_d2, fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag * 1.08, 3, false)
                         let fy2: f32 = 2.8
                         while fy2 < h2 - 1.2 {
-                            draw_box_3d(mut fb_raw, mut zbuf, mut state, t2x, t2y + fy2, t2z, bw * 0.505, 0.90, bd * 0.505, cs2, sn2, c2, c2, fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag * 1.08, 1, true)
+                            draw_box_3d(mut fb_raw, mut zbuf, mut state, t2x, t2y + fy2, t2z, bw * (s2_sc + 0.015), 0.84, bd * (s2_sc + 0.015), cs2, sn2, c2_d2, c2_d2, fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag * 1.08, 1, true)
                             fy2 += 5.0
                         }
-                        // Tier 3: Toppling upper crown shearing off edge (breaks away cleanly so center chasm stays clearly readable!)
-                        if raw_spag < 0.56 {
-                            let tw3: f32 = sh_k * (if (seed & 1) == 0 { -0.30 } else { 0.30 })
+                        // Tier 3: Toppling upper crown (breaks away cleanly above raw_spag 0.44 so center void stays terrifying & open!)
+                        if raw_spag < 0.44 {
+                            let tw3: f32 = sh_k * (if (seed & 1) == 0 { -0.32 } else { 0.32 })
                             let cs3: f32 = cos_f32(tw3); let sn3: f32 = sin_f32(tw3)
-                            let t3x: f32 = ox + dir_bx * (2.2 + sh_k * 5.2)
-                            let t3z: f32 = oz + dir_bz * (2.2 + sh_k * 5.2)
-                            let t3y: f32 = t2y + h2 + 0.45 - sh_k * 2.2
-                            draw_box_3d(mut fb_raw, mut zbuf, mut state, t3x, t3y + h3 * 0.5, t3z, bw * 0.46, h3 * 0.5, bd * 0.46, cs3, sn3, scale_rgba(c1, 0.92), c1, fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag * 1.15, 2, false)
-                            draw_box_3d(mut fb_raw, mut zbuf, mut state, t3x, t3y + h3 * 0.52, t3z, bw * 0.475, 0.92, bd * 0.475, cs3, sn3, c2, c2, fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag * 1.15, 1, true)
+                            let t3x: f32 = ox + dir_bx * (1.8 + sh_k * 4.2)
+                            let t3z: f32 = oz + dir_bz * (1.8 + sh_k * 4.2)
+                            let t3y: f32 = t2y + h2 - sh_k * 3.8
+                            draw_box_3d(mut fb_raw, mut zbuf, mut state, t3x, t3y + h3 * 0.5, t3z, bw * 0.39, h3 * 0.5, bd * 0.39, cs3, sn3, crack_c, c1_d2, fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag * 1.15, 2, false)
+                            draw_box_3d(mut fb_raw, mut zbuf, mut state, t3x, t3y + h3 * 0.52, t3z, bw * 0.405, 0.82, bd * 0.405, cs3, sn3, c2_d2, c2_d2, fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag * 1.15, 1, true)
                         }
                     } else {
                         let segs: u32 = if kind == BK_MIDRISE { 5 } else { 3 }
@@ -965,13 +984,13 @@ pub fn render_frame(
                                 draw_pitched_roof_3d(mut fb_raw, mut zbuf, mut state, ox - bw * 0.08, oy + bh + 1.15, oz - bd * 0.06, bw * 0.34, 3.6, bd * 0.32, pack_rgba(148, 224, 250), fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag)
                                 draw_lowpoly_sphere_3d(mut fb_raw, mut zbuf, mut state, ox + bw * 0.24, oy + bh + 1.95, oz + bd * 0.20, 1.25, 1.05, 1.25, pack_rgba(112, 194, 100), fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag)
                             } else if mid_arch == 2 {
-                                // Classic Terracotta-Crowned Loft + wooden rooftop water tower!
+                                // Classic Loft with clean flat penthouse terrace + wooden rooftop water tower (zero roof-vs-tower clipping!)
                                 draw_box_3d(mut fb_raw, mut zbuf, mut state, ox, oy + bh + 0.45, oz, bw * 0.52, 0.45, bd * 0.52, 1.0, 0.0, scale_rgba(c1, 0.88), scale_rgba(c1, 0.82), fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag, 1, false)
-                                draw_pitched_roof_3d(mut fb_raw, mut zbuf, mut state, ox - bw * 0.06, oy + bh + 0.88, oz, bw * 0.40, 3.4, bd * 0.42, pack_rgba(194, 104, 84), fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag)
-                                let wtx: f32 = ox + bw * 0.24
+                                draw_box_3d(mut fb_raw, mut zbuf, mut state, ox - bw * 0.14, oy + bh + 1.35, oz - bd * 0.10, bw * 0.24, 0.85, bd * 0.24, 1.0, 0.0, pack_rgba(196, 112, 92), pack_rgba(176, 96, 78), fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag, 1, false)
+                                let wtx: f32 = ox + bw * 0.22
                                 let wtz: f32 = oz + bd * 0.18
-                                draw_frustum_6(mut fb_raw, mut zbuf, mut state, wtx, oy + bh + 1.2, wtz, 1.45, 1.45, wtx, oy + bh + 4.2, wtz, 1.45, 1.45, 1.0, 0.0, pack_rgba(168, 118, 74), true, true, fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag)
-                                draw_cone_3d(mut fb_raw, mut zbuf, mut state, wtx, oy + bh + 4.2, wtz, wtx, oy + bh + 5.6, wtz, 1.62, pack_rgba(116, 108, 102), fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag)
+                                draw_frustum_6(mut fb_raw, mut zbuf, mut state, wtx, oy + bh + 0.9, wtz, 1.35, 1.35, wtx, oy + bh + 3.6, wtz, 1.35, 1.35, 1.0, 0.0, pack_rgba(168, 118, 74), true, true, fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag)
+                                draw_cone_3d(mut fb_raw, mut zbuf, mut state, wtx, oy + bh + 3.6, wtz, wtx, oy + bh + 4.9, wtz, 1.50, pack_rgba(116, 108, 102), fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag)
                             } else {
                                 // Executive Tower with rare Helipad deck
                                 draw_box_3d(mut fb_raw, mut zbuf, mut state, ox, oy + bh + 0.45, oz, bw * 0.52, 0.45, bd * 0.52, 1.0, 0.0, scale_rgba(c1, 0.88), scale_rgba(c1, 0.82), fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag, 1, false)
@@ -1048,11 +1067,13 @@ pub fn render_frame(
                     draw_box_3d(mut fb_raw, mut zbuf, mut state, ox, 1.88, oz, 0.06, 0.72, 0.06, 1.0, 0.0, pack_rgba(218, 224, 234), pack_rgba(202, 208, 218), fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag, 1, false)
                     draw_umbrella_3d(mut fb_raw, mut zbuf, mut state, ox, 2.88, oz, 1.32, 0.56, pack_rgba(244, 48, 56), pack_rgba(252, 248, 240), fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag)
                 } else if kind == PRK_CAFE {
-                    // Hexagonal café table (warm oak tabletop — crisp contrast against white-striped canopy!) + 3 bistro chairs
-                    draw_frustum_6(mut fb_raw, mut zbuf, mut state, ox, 0.0, oz, 0.24, 0.24, ox, 0.68, oz, 0.09, 0.09, 1.0, 0.0, pack_rgba(72, 76, 84), false, false, fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag)
-                    draw_frustum_6(mut fb_raw, mut zbuf, mut state, ox, 0.68, oz, 0.84, 0.84, ox, 0.78, oz, 0.84, 0.84, 1.0, 0.0, pack_rgba(212, 168, 122), true, true, fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag)
-                    draw_lowpoly_sphere_3d(mut fb_raw, mut zbuf, mut state, ox + 0.30, 0.84, oz + 0.22, 0.06, 0.06, 0.06, pack_rgba(252, 250, 246), fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag)
-                    draw_lowpoly_sphere_3d(mut fb_raw, mut zbuf, mut state, ox - 0.28, 0.84, oz - 0.24, 0.06, 0.06, 0.06, pack_rgba(252, 250, 246), fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag)
+                    // Handcrafted hexagonal café table (rich walnut trim + warm oak top + cream runner & ceramic cups!) + 3 bistro chairs
+                    draw_frustum_6(mut fb_raw, mut zbuf, mut state, ox, 0.0, oz, 0.26, 0.26, ox, 0.68, oz, 0.10, 0.10, 1.0, 0.0, pack_rgba(64, 68, 76), false, false, fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag)
+                    draw_frustum_6(mut fb_raw, mut zbuf, mut state, ox, 0.64, oz, 0.90, 0.90, ox, 0.74, oz, 0.90, 0.90, 1.0, 0.0, pack_rgba(138, 92, 56), true, true, fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag)
+                    draw_frustum_6(mut fb_raw, mut zbuf, mut state, ox, 0.74, oz, 0.78, 0.78, ox, 0.80, oz, 0.78, 0.78, 1.0, 0.0, pack_rgba(222, 182, 134), true, true, fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag)
+                    draw_box_3d(mut fb_raw, mut zbuf, mut state, ox, 0.82, oz, 0.62, 0.02, 0.22, 1.0, 0.0, pack_rgba(250, 244, 234), pack_rgba(232, 224, 212), fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag, 1, false)
+                    draw_lowpoly_sphere_3d(mut fb_raw, mut zbuf, mut state, ox + 0.34, 0.88, oz + 0.26, 0.07, 0.07, 0.07, pack_rgba(252, 250, 246), fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag)
+                    draw_lowpoly_sphere_3d(mut fb_raw, mut zbuf, mut state, ox - 0.32, 0.88, oz - 0.24, 0.07, 0.07, 0.07, pack_rgba(232, 78, 72), fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag)
                     let chi: u32 = 0
                     while chi < 3 {
                         let ca: f32 = (chi.to_f32() / 3.0) * TAU + 0.4
@@ -1199,6 +1220,11 @@ pub fn render_frame(
             let oy: f32 = crowd[b + CF_Y]
             let oz: f32 = crowd[b + CF_Z]
             if ox >= vis_x0 && ox <= vis_x1 && oz >= vis_z0 && oz <= vis_z1 {
+                // Skip sub-3px distant crowd specks already swallowed inside the wide downtown abyss (zero confetti dots in Shot 6!)
+                if cam_dist > 58.0 && ((ox - hx) * (ox - hx) + (oz - hz) * (oz - hz)) < (hr * hr * 0.96) {
+                    ci += 1
+                    continue
+                }
                 let kind: u32 = crowd[b + CF_KIND].to_u32()
                 let col: u32 = std.f32.to_bits(crowd[b + CF_COLOR])
                 let ph: f32 = crowd[b + CF_PHASE]
@@ -1478,21 +1504,21 @@ pub fn render_frame(
                     let nx: f32 = gx * inv_n
                     let ny: f32 = gy * inv_n
 
-                    // Crisp, vibrant stylized liquid body (NO inflated 3D rubber-tube dark underside shading!)
-                    let cov: f32 = smoothstep_f32(f_thr, f_thr + 14.0, dc)
-                    let thick: f32 = clamp_f32((dc - f_thr) / 240.0, 0.0, 1.0)
-                    let liq_col: u32 = if thick < 0.45 {
-                        lerp_rgba(cherry_hi, cherry_mid, thick / 0.45)
+                    // Crisp, razor-edged glossy cherry liquid (ZERO cloudy/soft paint blotches, crisp wet sunlit specular glint!)
+                    let cov: f32 = smoothstep_f32(f_thr, f_thr + 7.5, dc)
+                    let thick: f32 = clamp_f32((dc - f_thr) / 210.0, 0.0, 1.0)
+                    let liq_col: u32 = if thick < 0.42 {
+                        lerp_rgba(cherry_hi, cherry_mid, thick / 0.42)
                     } else {
-                        lerp_rgba(cherry_mid, ruby_core, (thick - 0.45) / 0.55)
+                        lerp_rgba(cherry_mid, ruby_core, (thick - 0.42) / 0.58)
                     }
-                    // Subtle sunlit top-left wet edge shimmer (crisp stylized paint/liquid sheen, zero plastic balloon glare!)
+                    // Crisp sunlit top-left wet specular highlight matching the glossy ground puddles!
                     let rim_lit: f32 = clamp_f32(-nx * 0.65 - ny * 0.75, 0.0, 1.0)
-                    if rim_lit > 0.68 && thick < 0.65 {
-                        let g_k: f32 = smoothstep_f32(0.68, 0.92, rim_lit) * 0.45
+                    if rim_lit > 0.58 && thick < 0.72 {
+                        let g_k: f32 = smoothstep_f32(0.58, 0.88, rim_lit) * 0.74
                         liq_col = lerp_rgba(liq_col, glint_col, g_k)
                     }
-                    let opacity: f32 = cov * (0.86 + thick * 0.12)
+                    let opacity: f32 = cov * (0.90 + thick * 0.09)
                     fb_raw[idx] = lerp_rgba(fb_raw[idx], liq_col, opacity)
                 }
                 px += 1
@@ -1504,71 +1530,17 @@ pub fn render_frame(
     // === PASS 7: DONUT COUNTY DEPTH-EDGE TOON SILHOUETTES ===
     apply_depth_outlines(mut fb_raw, zbuf)
 
-    // === PASS 8: SUBTLE SPACETIME GRAVITATIONAL LENSING AROUND THE OBSIDIAN EVENT HORIZON ===
-    // Warps ONLY the ground plane outside the horizon (preserving crisp 3D buildings, fountains, and plunging wreckage!)
+    // === PASS 8: PRESENT ANALYTICALLY-LENSED OBSIDIAN SINGULARITY FRAMEBUFFER ===
     let (hpx, hpy, hcz) = to_cam_space(hx, 0.0, hz, cam_x, cam_y, cam_z)
     let h_inv_z: f32 = if hcz > 0.5 { CAM_FOCAL / hcz } else { CAM_FOCAL }
     let hsx: f32 = FB_W.to_f32() * 0.5 + hpx * h_inv_z
     let hsy: f32 = FB_H.to_f32() * 0.5 - hpy * h_inv_z
     let gulp: f32 = state[ST_GULP]
     let r_h: f32 = clamp_f32(hr * h_inv_z * (1.0 + gulp * 0.10), 20.0, 118.0)
-    let r_lens: f32 = r_h * (2.35 + chaos * 0.35)
-    let r_lens2: f32 = r_lens * r_lens
-    let w_i: i32 = FB_W.to_i32()
-    let h_i: i32 = FB_H.to_i32()
-    let half_h_p8: f32 = FB_H.to_f32() * 0.5
-    let inv_f_p8: f32 = 1.0 / CAM_FOCAL
-    let elev_eps: f32 = max_f32(0.45, hr * 0.06)
-
-    let y: i32 = 0
-    while y < h_i {
-        let dy: f32 = y.to_f32() - hsy
-        let dy_e: f32 = dy * 1.26
-        let dy2: f32 = dy_e * dy_e
-        let row_off: u64 = y.to_u64() * FB_W
-        if dy2 > r_lens2 {
-            let x: u64 = 0
-            while x < FB_W { fb[row_off + x] = fb_raw[row_off + x]; x += 1 }
-        } else {
-            let cy_n8: f32 = (half_h_p8 - y.to_f32()) * inv_f_p8
-            let ry_g8: f32 = cy_n8 * CAM_COS_P - CAM_SIN_P
-            let z_ground: f32 = if ry_g8 < -0.015 { -cam_y / ry_g8 } else { 1000000.0 }
-            let x: i32 = 0
-            while x < w_i {
-                let idx: u64 = row_off + x.to_u64()
-                let dx: f32 = x.to_f32() - hsx
-                let d2: f32 = dx * dx + dy2
-                let zb: f32 = zbuf[idx]
-                // Only bend ground-plane pixels strictly outside the obsidian horizon (never smear buildings or plunging chunks!)
-                let is_outer_ground: bool = d2 > (r_h * r_h) && d2 < r_lens2 && zb >= (z_ground - elev_eps) && zb <= (z_ground + 0.15)
-                if !is_outer_ground {
-                    fb[idx] = fb_raw[idx]
-                } else {
-                    let d: f32 = sqrt_f32(d2) + 0.001
-                    let s: f32 = clamp_f32((d - r_h) / max_f32(1.0, r_lens - r_h), 0.0, 1.0)
-                    let inv_s: f32 = 1.0 - s
-                    let bell: f32 = sin_f32(s * PI) * inv_s * inv_s
-                    let defl: f32 = r_h * (0.09 + chaos * 0.05) * bell
-                    let swirl_a: f32 = (0.045 + chaos * 0.04) * bell
-                    let ca: f32 = cos_f32(swirl_a); let sa: f32 = sin_f32(swirl_a)
-                    let rx_d: f32 = dx * ca - dy * sa; let ry_d: f32 = dx * sa + dy * ca
-                    let scale_g: f32 = max_f32(0.88, (d - defl) / d)
-                    let fx: f32 = clamp_f32(hsx + rx_d * scale_g, 0.0, (FB_W - 2).to_f32())
-                    let fy: f32 = clamp_f32(hsy + ry_d * scale_g, 0.0, (FB_H - 2).to_f32())
-                    let x0i: u64 = fx.to_u64()
-                    let y0i: u64 = fy.to_u64()
-                    let tx: f32 = fx - x0i.to_f32()
-                    let ty: f32 = fy - y0i.to_f32()
-                    let r0: u64 = y0i * FB_W + x0i
-                    let r1: u64 = (y0i + 1) * FB_W + x0i
-                    let c_top: u32 = lerp_rgba(fb_raw[r0], fb_raw[r0 + 1], tx)
-                    let c_bot: u32 = lerp_rgba(fb_raw[r1], fb_raw[r1 + 1], tx)
-                    fb[idx] = lerp_rgba(c_top, c_bot, ty)
-                }
-                x += 1
-            }
-        }
-        y += 1
+    let cp_i: u64 = 0
+    while cp_i < FB_PIXELS {
+        fb[cp_i] = fb_raw[cp_i]
+        cp_i += 1
     }
 
     // === PASS 9: CRISP STORYBOOK CINEMATIC GRADE + TIMELINE DESTRUCTION PULSE ===

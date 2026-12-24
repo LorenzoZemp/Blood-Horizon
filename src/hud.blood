@@ -680,7 +680,7 @@ pub fn draw_hud(mut fb: [u32], state: [f32], hsx: f32, hsy: f32, r_h: f32) {
         let bar_x: i32 = px + 14
         let bar_w: i32 = pw - 28
         let fill_w: i32 = max_f32(3.0, bar_w.to_f32() * m_prog).to_i32()
-        draw_rect(mut fb, bar_x, 59, bar_w, 4, pack_rgba(228, 218, 210))
+        draw_rect(mut fb, bar_x, 59, bar_w, 4, pack_rgba(202, 192, 184))
         draw_rect(mut fb, bar_x, 59, fill_w, 4, crimson)
     }
 
