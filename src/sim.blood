@@ -1,0 +1,1014 @@
+namespace blood_horizon
+
+priv fn alloc_dyn_slot(mut state: [f32]) -> u64 {
+    let cur: u64 = state[ST_DYN_CURSOR].to_u64()
+    if cur >= MAX_PARTICLES {
+        cur = 1200
+    }
+    let next: u64 = cur + 1
+    if next >= MAX_PARTICLES {
+        next = 1200
+    }
+    state[ST_DYN_CURSOR] = next.to_f32()
+    if cur >= state[ST_ACTIVE_PTS].to_u64() && state[ST_ACTIVE_PTS] < MAX_PARTICLES.to_f32() {
+        state[ST_ACTIVE_PTS] = (cur + 1).to_f32()
+    }
+    cur
+}
+
+priv fn splat_blood_grid(mut blood_grid: [f32], wx: f32, wz: f32, amount: f32) {
+    let u: f32 = (wx + BLOOD_WORLD_HALF) / (BLOOD_WORLD_HALF * 2.0)
+    let v: f32 = (wz + BLOOD_WORLD_HALF) / (BLOOD_WORLD_HALF * 2.0)
+    let gx: i32 = (u * BLOOD_W.to_f32()).to_i32()
+    let gz: i32 = (v * BLOOD_H.to_f32()).to_i32()
+    if gx < 3 || gx >= (BLOOD_W.to_i32() - 3) || gz < 3 || gz >= (BLOOD_H.to_i32() - 3) {
+        return
+    }
+    let dz: i32 = -2
+    while dz <= 2 {
+        let dx: i32 = -2
+        while dx <= 2 {
+            let d2: f32 = (dx * dx + dz * dz).to_f32()
+            if d2 <= 5.2 {
+                let w: f32 = max_f32(0.0, 1.0 - d2 / 5.5)
+                let idx: u64 = (gz + dz).to_u64() * BLOOD_W + (gx + dx).to_u64()
+                blood_grid[idx] = clamp_f32(blood_grid[idx] + amount * w * w, 0.0, 2.8)
+            }
+            dx += 1
+        }
+        dz += 1
+    }
+}
+
+priv fn spawn_intestine_rope(
+    mut state: [f32],
+    mut p_pos: [f32],
+    mut p_vel: [f32],
+    mut p_col: [u32],
+    mut p_meta: [u32],
+    ox: f32,
+    oy: f32,
+    oz: f32,
+    hx: f32,
+    hz: f32,
+    segments: u64,
+    phase_off: f32,
+) {
+    let dx: f32 = hx - ox
+    let dz: f32 = hz - oz
+    let d: f32 = sqrt_f32(dx * dx + dz * dz) + 0.01
+    let px_n: f32 = -dz / d
+    let pz_n: f32 = dx / d
+    let amp: f32 = clamp_f32(d * 0.14, 0.22, 1.6)
+    let i: u64 = 0
+    while i < segments {
+        let t: f32 = (i.to_f32() + 0.15) / segments.to_f32()
+        let wave: f32 = sin_f32(t * 14.0 + phase_off) * amp * (1.0 - t * 0.35)
+        let arch: f32 = sin_f32(t * PI) * (0.6 + d * 0.2)
+        let slot: u64 = alloc_dyn_slot(mut state)
+        p_pos[P_OFF_X + slot] = ox + dx * t + px_n * wave
+        p_pos[P_OFF_Y + slot] = max_f32(0.14, oy + (0.18 - oy) * t + arch)
+        p_pos[P_OFF_Z + slot] = oz + dz * t + pz_n * wave
+        let pull_s: f32 = 3.2 + t * 5.8
+        p_vel[P_OFF_X + slot] = (dx / d) * pull_s + px_n * cos_f32(t * 14.0 + phase_off) * 2.2
+        p_vel[P_OFF_Y + slot] = 0.8 - t * 1.4
+        p_vel[P_OFF_Z + slot] = (dz / d) * pull_s + pz_n * cos_f32(t * 14.0 + phase_off) * 2.2
+        let csel: u32 = ((i.to_u32() + (phase_off * 2.0).to_u32()) % 4)
+        p_col[slot] = match csel {
+            0 => pack_rgba(255, 138, 160),
+            1 => pack_rgba(232, 72, 94),
+            2 => pack_rgba(202, 32, 56),
+            _ => pack_rgba(148, 8, 26),
+        }
+        p_meta[slot] = pack_meta(PK_INTESTINE, 0xFFFF, 190 + (i.to_u32() & 63), PF_ORGANIC)
+        i += 1
+    }
+}
+
+priv fn spawn_blood_and_foam(
+    mut state: [f32],
+    mut p_pos: [f32],
+    mut p_vel: [f32],
+    mut p_col: [u32],
+    mut p_meta: [u32],
+    mut blood_grid: [f32],
+    wx: f32,
+    wy: f32,
+    wz: f32,
+    obj_r: f32,
+    blood_n: u64,
+    foam_n: u64,
+) {
+    splat_blood_grid(mut blood_grid, wx, wz, 0.78 + obj_r * 0.34)
+    // Coherent arched arterial fluid jets (6 streams per burst, tightly sequenced along each jet!)
+    let n_jets: u64 = if blood_n >= 80 { 6 } else if blood_n >= 24 { 4 } else { 2 }
+    let per_jet: u64 = max_f32(3.0, (blood_n / n_jets).to_f32()).to_u64()
+    let base_a: f32 = state_rand(mut state) * TAU
+    let ji: u64 = 0
+    while ji < n_jets {
+        let j_ang: f32 = base_a + (ji.to_f32() / n_jets.to_f32()) * TAU + state_rand_range(mut state, -0.22, 0.22)
+        let j_cos: f32 = cos_f32(j_ang)
+        let j_sin: f32 = sin_f32(j_ang)
+        let j_spd: f32 = (3.4 + state_rand(mut state) * 4.2) * max_f32(0.75, obj_r * 0.65)
+        let j_up: f32 = (4.6 + state_rand(mut state) * 5.8) * max_f32(0.75, obj_r * 0.60)
+        let k: u64 = 0
+        while k < per_jet {
+            let t: f32 = (k.to_f32() + 0.2) / per_jet.to_f32()
+            let sp_mul: f32 = 0.58 + 0.78 * t
+            let slot: u64 = alloc_dyn_slot(mut state)
+            p_pos[P_OFF_X + slot] = wx + j_cos * t * (0.28 + obj_r * 0.45)
+            p_pos[P_OFF_Y + slot] = max_f32(0.12, wy + t * 0.45)
+            p_pos[P_OFF_Z + slot] = wz + j_sin * t * (0.28 + obj_r * 0.45)
+            p_vel[P_OFF_X + slot] = j_cos * j_spd * sp_mul
+            p_vel[P_OFF_Y + slot] = j_up * (0.72 + 0.42 * t)
+            p_vel[P_OFF_Z + slot] = j_sin * j_spd * sp_mul
+            p_col[slot] = if t > 0.72 {
+                pack_rgba(248, 28, 42)
+            } else if t > 0.30 {
+                pack_rgba(196, 10, 22)
+            } else {
+                pack_rgba(128, 6, 16)
+            }
+            p_meta[slot] = pack_meta(PK_BLOOD_BURST, 0xFFFF, 185 + (k.to_u32() & 63), PF_ORGANIC)
+            k += 1
+        }
+        ji += 1
+    }
+    // Coherent churning white/pink foam streaks riding right along the jet crests!
+    let foam_per: u64 = max_f32(2.0, (foam_n / n_jets).to_f32()).to_u64()
+    let fj: u64 = 0
+    while fj < n_jets {
+        let j_ang: f32 = base_a + (fj.to_f32() / n_jets.to_f32()) * TAU + 0.14
+        let j_cos: f32 = cos_f32(j_ang)
+        let j_sin: f32 = sin_f32(j_ang)
+        let j_spd: f32 = (4.0 + state_rand(mut state) * 4.4) * max_f32(0.75, obj_r * 0.68)
+        let j_up: f32 = (5.0 + state_rand(mut state) * 6.0) * max_f32(0.75, obj_r * 0.62)
+        let fk: u64 = 0
+        while fk < foam_per {
+            let t: f32 = (fk.to_f32() + 0.3) / foam_per.to_f32()
+            let sp_mul: f32 = 0.68 + 0.74 * t
+            let slot: u64 = alloc_dyn_slot(mut state)
+            p_pos[P_OFF_X + slot] = wx + j_cos * t * (0.34 + obj_r * 0.45)
+            p_pos[P_OFF_Y + slot] = max_f32(0.18, wy + 0.18 + t * 0.55)
+            p_pos[P_OFF_Z + slot] = wz + j_sin * t * (0.34 + obj_r * 0.45)
+            p_vel[P_OFF_X + slot] = j_cos * j_spd * sp_mul
+            p_vel[P_OFF_Y + slot] = j_up * (0.78 + 0.38 * t)
+            p_vel[P_OFF_Z + slot] = j_sin * j_spd * sp_mul
+            p_col[slot] = if (fk & 1) == 0 { pack_rgba(252, 232, 228) } else { pack_rgba(255, 198, 192) }
+            p_meta[slot] = pack_meta(PK_FOAM, 0xFFFF, 155 + (fk.to_u32() & 63), PF_ORGANIC)
+            fk += 1
+        }
+        fj += 1
+    }
+}
+
+priv fn spawn_gibs(
+    mut state: [f32],
+    mut p_pos: [f32],
+    mut p_vel: [f32],
+    mut p_col: [u32],
+    mut p_meta: [u32],
+    wx: f32,
+    wy: f32,
+    wz: f32,
+    obj_r: f32,
+    count: u64,
+) {
+    let i: u64 = 0
+    while i < count {
+        let slot: u64 = alloc_dyn_slot(mut state)
+        let a: f32 = state_rand(mut state) * TAU
+        let spd: f32 = (2.2 + state_rand(mut state) * 6.8) * max_f32(0.7, obj_r * 0.65)
+        let up: f32 = (4.0 + state_rand(mut state) * 7.8) * max_f32(0.7, obj_r * 0.62)
+        p_pos[P_OFF_X + slot] = wx + (state_rand(mut state) - 0.5) * obj_r * 0.8
+        p_pos[P_OFF_Y + slot] = wy + state_rand(mut state) * obj_r * 0.8
+        p_pos[P_OFF_Z + slot] = wz + (state_rand(mut state) - 0.5) * obj_r * 0.8
+        p_vel[P_OFF_X + slot] = cos_f32(a) * spd
+        p_vel[P_OFF_Y + slot] = up
+        p_vel[P_OFF_Z + slot] = sin_f32(a) * spd
+        let is_bone: bool = (i % 4) == 0
+        p_col[slot] = if is_bone { pack_rgba(246, 238, 220) } else if (i & 1) == 0 { pack_rgba(176, 14, 24) } else { pack_rgba(224, 48, 66) }
+        p_meta[slot] = pack_meta(PK_GIB, 0xFFFF, 210, PF_ORGANIC)
+        i += 1
+    }
+}
+
+priv fn spawn_debris(
+    mut state: [f32],
+    mut p_pos: [f32],
+    mut p_vel: [f32],
+    mut p_col: [u32],
+    mut p_meta: [u32],
+    wx: f32,
+    wy: f32,
+    wz: f32,
+    obj_r: f32,
+    col1: u32,
+    col2: u32,
+    count: u64,
+) {
+    let i: u64 = 0
+    while i < count {
+        let slot: u64 = alloc_dyn_slot(mut state)
+        let a: f32 = state_rand(mut state) * TAU
+        let spd: f32 = (2.5 + state_rand(mut state) * 8.5) * max_f32(0.7, obj_r * 0.55)
+        let up: f32 = (3.5 + state_rand(mut state) * 10.5) * max_f32(0.6, obj_r * 0.5)
+        p_pos[P_OFF_X + slot] = wx + (state_rand(mut state) - 0.5) * obj_r * 1.4
+        p_pos[P_OFF_Y + slot] = wy + state_rand(mut state) * obj_r * 1.5
+        p_pos[P_OFF_Z + slot] = wz + (state_rand(mut state) - 0.5) * obj_r * 1.4
+        p_vel[P_OFF_X + slot] = cos_f32(a) * spd
+        p_vel[P_OFF_Y + slot] = up
+        p_vel[P_OFF_Z + slot] = sin_f32(a) * spd
+        p_col[slot] = if (i % 3) == 0 { col2 } else { col1 }
+        p_meta[slot] = pack_meta(PK_DEBRIS, 0xFFFF, 180 + (i.to_u32() & 63), PF_NONE)
+        i += 1
+    }
+}
+
+priv fn spawn_accretion_burst(
+    mut state: [f32],
+    mut p_pos: [f32],
+    mut p_vel: [f32],
+    mut p_col: [u32],
+    mut p_meta: [u32],
+    base_col: u32,
+    count: u64,
+) {
+    let hx: f32 = state[ST_HX]
+    let hz: f32 = state[ST_HZ]
+    let hr: f32 = state[ST_RADIUS]
+    let i: u64 = 0
+    while i < count {
+        let slot: u64 = alloc_dyn_slot(mut state)
+        let a: f32 = state_rand(mut state) * TAU
+        let ring: f32 = hr * (1.10 + state_rand(mut state) * 1.55)
+        p_pos[P_OFF_X + slot] = hx + cos_f32(a) * ring
+        p_pos[P_OFF_Y + slot] = hr * 0.16
+        p_pos[P_OFF_Z + slot] = hz + sin_f32(a) * ring
+        p_vel[P_OFF_X + slot] = ring / max_f32(0.5, hr)
+        p_vel[P_OFF_Y + slot] = a
+        p_vel[P_OFF_Z + slot] = 2.0 + state_rand(mut state) * 3.2
+        let hot: f32 = state_rand(mut state)
+        p_col[slot] = if hot > 0.72 {
+            lerp_rgba(base_col, pack_rgba(255, 224, 128), 0.52)
+        } else if hot > 0.42 {
+            base_col
+        } else {
+            lerp_rgba(base_col, pack_rgba(255, 36, 52), 0.62)
+        }
+        p_meta[slot] = pack_meta(PK_ACCRETION, if (i % 7) == 0 { 1 } else { 0 }, 255, PF_EMISSIVE)
+        i += 1
+    }
+    state[ST_ACC_COUNT] = state[ST_ACC_COUNT] + count.to_f32()
+}
+
+priv fn check_tier_up(mut state: [f32]) {
+    let r: f32 = state[ST_RADIUS]
+    let old_tier: u32 = state[ST_TIER].to_u32()
+    let new_tier: u32 = if r >= R_TIER5 { 5 } else if r >= R_TIER4 { 4 } else if r >= R_TIER3 { 3 } else if r >= R_TIER2 { 2 } else { 1 }
+    if new_tier > old_tier {
+        state[ST_TIER] = new_tier.to_f32()
+        state[ST_BANNER_KIND] = new_tier.to_f32()
+        state[ST_BANNER_TIMER] = 2.4
+        state[ST_SLOWMO] = 0.35
+        state[ST_SHAKE_MAG] = max_f32(state[ST_SHAKE_MAG], 1.8)
+        push_audio_event(mut state, EV_TIER_UP, 1.0, 0.9, new_tier.to_f32())
+    }
+    if r >= R_CORE_UNLOCK && state[ST_BANNER_KIND] < 6.0 {
+        state[ST_BANNER_KIND] = 6.0
+        state[ST_BANNER_TIMER] = 3.0
+        state[ST_SHAKE_MAG] = max_f32(state[ST_SHAKE_MAG], 2.4)
+        push_audio_event(mut state, EV_TIER_UP, 0.7, 1.0, 10.0)
+    }
+    let c: f32 = clamp_f32((r - R_START) / (R_CORE_UNLOCK - R_START), 0.0, 1.0)
+    state[ST_CHAOS] = max_f32(state[ST_CHAOS], c)
+}
+
+priv fn record_swallow(mut state: [f32], mut swallow_log: [u32], kind: u32, col: u32, orad: f32, growth_k: f32, obj_ev_kind: f32) {
+    let li: u64 = state[ST_SWALLOW_HEAD].to_u64()
+    swallow_log[li % SWALLOW_LOG_MAX] = (kind & 0xFF) | ((col & 0x00FF_FFFF) << 8)
+    state[ST_SWALLOW_HEAD] = (li + 1).to_f32()
+
+    let tr: f32 = state[ST_TARGET_RADIUS]
+    state[ST_TARGET_RADIUS] = min_f32(sqrt_f32(tr * tr + orad * orad * growth_k), 220.0)
+    state[ST_GULP] = clamp_f32(state[ST_GULP] + 0.34 + orad * 0.03, 0.0, 1.4)
+
+    let old_mult: u32 = state[ST_MULT].to_u32()
+    let mult: f32 = if state[ST_MULT_TIMER] > 0.0 { min_f32(state[ST_MULT] + 1.0, 99.0) } else { 1.0 }
+    let mult_u: u32 = mult.to_u32()
+    state[ST_MULT] = mult
+    // Snappier multiplier decay: runs out quickly to keep streaks exciting!
+    state[ST_MULT_TIMER] = clamp_f32(1.45 - mult * 0.006, 0.85, 1.45)
+    state[ST_MULT_POP] = 1.0
+    if mult_u > old_mult {
+        let milestone: u32 = if mult_u >= 99 && old_mult < 99 { 7 }
+            else if mult_u >= 75 && old_mult < 75 { 6 }
+            else if mult_u >= 50 && old_mult < 50 { 5 }
+            else if mult_u >= 35 && old_mult < 35 { 4 }
+            else if mult_u >= 20 && old_mult < 20 { 3 }
+            else if mult_u >= 10 && old_mult < 10 { 2 }
+            else if mult_u >= 5 && old_mult < 5 { 1 }
+            else { 0 }
+        if milestone > 0 {
+            state[ST_STREAK_BANNER] = milestone.to_f32()
+            state[ST_STREAK_TIMER] = 1.85
+            state[ST_SHAKE_MAG] = max_f32(state[ST_SHAKE_MAG], 0.9 + milestone.to_f32() * 0.16)
+        }
+    }
+    if mult > state[ST_MAX_MULT] { state[ST_MAX_MULT] = mult }
+    state[ST_SCORE] = state[ST_SCORE] + (10.0 + orad * orad * 16.0) * mult
+    state[ST_EATEN] = state[ST_EATEN] + 1.0
+    state[ST_SHAKE_MAG] = max_f32(state[ST_SHAKE_MAG], clamp_f32(0.16 + orad * 0.14, 0.16, 3.2))
+    let pitch: f32 = clamp_f32(1.45 / (1.0 + orad * 0.18), 0.28, 1.85)
+    push_audio_event(mut state, EV_SWALLOW, pitch, clamp_f32(0.30 + orad * 0.04, 0.30, 0.95), obj_ev_kind)
+}
+
+priv fn step_blood_grid(
+    mut state: [f32],
+    mut blood_grid: [f32],
+    mut p_pos: [f32],
+    mut p_vel: [f32],
+    mut p_col: [u32],
+    mut p_meta: [u32],
+    dt: f32,
+) {
+    let hx: f32 = state[ST_HX]
+    let hz: f32 = state[ST_HZ]
+    let hr: f32 = state[ST_RADIUS]
+    let cell_w: f32 = (BLOOD_WORLD_HALF * 2.0) / BLOOD_W.to_f32()
+    let span: f32 = hr * 8.0 + 18.0
+    let gx0: i32 = clamp_f32(((hx - span + BLOOD_WORLD_HALF) / cell_w), 1.0, (BLOOD_W - 2).to_f32()).to_i32()
+    let gx1: i32 = clamp_f32(((hx + span + BLOOD_WORLD_HALF) / cell_w), 1.0, (BLOOD_W - 2).to_f32()).to_i32()
+    let gz0: i32 = clamp_f32(((hz - span + BLOOD_WORLD_HALF) / cell_w), 1.0, (BLOOD_H - 2).to_f32()).to_i32()
+    let gz1: i32 = clamp_f32(((hz + span + BLOOD_WORLD_HALF) / cell_w), 1.0, (BLOOD_H - 2).to_f32()).to_i32()
+    let gx: i32 = gx0
+    while gx <= gx1 {
+        let gz: i32 = gz0
+        while gz <= gz1 {
+            let idx: u64 = gz.to_u64() * BLOOD_W + gx.to_u64()
+            let v: f32 = blood_grid[idx]
+            if v > 0.04 {
+                let wx: f32 = (gx.to_f32() + 0.5) * cell_w - BLOOD_WORLD_HALF
+                let wz: f32 = (gz.to_f32() + 0.5) * cell_w - BLOOD_WORLD_HALF
+                let dx: f32 = hx - wx
+                let dz: f32 = hz - wz
+                let d: f32 = sqrt_f32(dx * dx + dz * dz) + 0.1
+                if d < hr * 0.9 {
+                    blood_grid[idx] = v * 0.85
+                } else if d < hr * 7.5 {
+                    let sx: i32 = if dx > 0.2 { 1 } else if dx < -0.2 { -1 } else { 0 }
+                    let sz: i32 = if dz > 0.2 { 1 } else if dz < -0.2 { -1 } else { 0 }
+                    let nidx: u64 = (gz + sz).to_u64() * BLOOD_W + (gx + sx).to_u64()
+                    let flow: f32 = v * clamp_f32(dt * 1.8, 0.02, 0.24)
+                    blood_grid[idx] = max_f32(0.0, v - flow * 0.92)
+                    blood_grid[nidx] = clamp_f32(blood_grid[nidx] + flow * 0.90, 0.0, 2.8)
+                    if state_rand(mut state) < flow * 0.62 {
+                        let slot: u64 = alloc_dyn_slot(mut state)
+                        p_pos[P_OFF_X + slot] = wx + (state_rand(mut state) - 0.5) * cell_w
+                        p_pos[P_OFF_Y + slot] = 0.08
+                        p_pos[P_OFF_Z + slot] = wz + (state_rand(mut state) - 0.5) * cell_w
+                        let inv_d: f32 = 1.0 / d
+                        let spd: f32 = 4.6 + hr * 1.7
+                        p_vel[P_OFF_X + slot] = dx * inv_d * spd
+                        p_vel[P_OFF_Y + slot] = 0.45 + state_rand(mut state) * 0.9
+                        p_vel[P_OFF_Z + slot] = dz * inv_d * spd
+                        p_col[slot] = if state_rand(mut state) > 0.35 { pack_rgba(228, 12, 24) } else { pack_rgba(142, 4, 14) }
+                        p_meta[slot] = pack_meta(PK_BLOOD_STREAM, 0xFFFF, 165, PF_ORGANIC)
+                    }
+                } else {
+                    blood_grid[idx] = v * (1.0 - dt * 0.006)
+                }
+            }
+            gz += 1
+        }
+        gx += 1
+    }
+}
+
+priv fn step_spew_init(
+    mut state: [f32],
+    mut p_meta: [u32],
+    mut pile_h: [f32],
+) {
+    state[ST_PHASE] = PHASE_SPEW.to_f32()
+    state[ST_SPEW_T] = 0.0
+    state[ST_SPEW_CURSOR] = 0.0
+    state[ST_SPEW_ACCUM] = 0.0
+    state[ST_EARTH_DROPPED] = 0.0
+    state[ST_EARTH_Y] = 68.0
+    state[ST_EARTH_VY] = 0.0
+    let bx: u64 = 0
+    while bx < PILE_BINS {
+        pile_h[bx] = 0.0
+        bx += 1
+    }
+    let i: u64 = 0
+    while i < 95000 {
+        p_meta[i] = 0
+        i += 1
+    }
+}
+
+priv fn spawn_spew_batch(
+    mut state: [f32],
+    mut p_pos: [f32],
+    mut p_vel: [f32],
+    mut p_col: [u32],
+    mut p_meta: [u32],
+    swallow_log: [u32],
+    dt: f32,
+) {
+    let spew_t: f32 = state[ST_SPEW_T]
+    let rate: f32 = if spew_t < 6.0 { 5200.0 } else if spew_t < 11.0 { 2600.0 } else { 480.0 }
+    let acc: f32 = state[ST_SPEW_ACCUM] + rate * dt
+    let n: u64 = acc.to_u64()
+    state[ST_SPEW_ACCUM] = acc - n.to_f32()
+    let log_total: u64 = max_f32(1.0, state[ST_SWALLOW_HEAD]).to_u64()
+    let cur: u64 = state[ST_SPEW_CURSOR].to_u64()
+    if n > 0 && state_rand(mut state) < 0.14 && spew_t < 10.0 {
+        push_audio_event(mut state, EV_SPEW_BURP, state_rand_range(mut state, 0.5, 1.5), 0.7, 0.0)
+    }
+    let i: u64 = 0
+    while i < n {
+        let slot: u64 = cur % 90000
+        cur += 1
+        let is_blood: bool = state_rand(mut state) < 0.45
+        let spread: f32 = state_rand_range(mut state, -1.0, 1.0)
+        p_pos[P_OFF_X + slot] = (FB_W.to_f32() * 0.5) + spread * 34.0
+        p_pos[P_OFF_Y + slot] = 68.0 + state_rand_range(mut state, -6.0, 10.0)
+        p_pos[P_OFF_Z + slot] = 0.0
+        p_vel[P_OFF_X + slot] = spread * (70.0 + state_rand(mut state) * 340.0)
+        p_vel[P_OFF_Y + slot] = 80.0 + state_rand(mut state) * 280.0
+        p_vel[P_OFF_Z + slot] = 0.0
+        if is_blood {
+            let tone: f32 = state_rand(mut state)
+            p_col[slot] = if tone > 0.75 { pack_rgba(255, 224, 228) } else if tone > 0.35 { pack_rgba(218, 12, 24) } else { pack_rgba(122, 4, 14) }
+            p_meta[slot] = pack_meta(PK_SPEW_BLOOD, 0xFFFF, 255, PF_ORGANIC)
+        } else {
+            let entry: u32 = swallow_log[(cur % min_f32(log_total.to_f32(), SWALLOW_LOG_MAX.to_f32()).to_u64()) % SWALLOW_LOG_MAX]
+            p_col[slot] = 0xFF00_0000 | (entry >> 8)
+            p_meta[slot] = pack_meta(PK_SPEW_ITEM, entry & 0xFF, 255, PF_NONE)
+        }
+        i += 1
+    }
+    state[ST_SPEW_CURSOR] = cur.to_f32()
+}
+
+pub fn step_sim(
+    mut state: [f32],
+    mut p_pos: [f32],
+    mut p_vel: [f32],
+    mut p_col: [u32],
+    mut p_meta: [u32],
+    mut crowd: [f32],
+    mut vehs: [f32],
+    mut bldgs: [f32],
+    mut props: [f32],
+    mut blood_grid: [f32],
+    mut swallow_log: [u32],
+    mut pile_h: [f32],
+    input_mask: u32,
+    move_dx: f32,
+    move_dy: f32,
+    raw_dt: f32,
+) {
+    let dt: f32 = clamp_f32(raw_dt, 0.001, 0.05)
+    state[ST_LAST_DT] = dt
+    state[ST_FRAME] = state[ST_FRAME] + 1.0
+    let frame_u: u32 = state[ST_FRAME].to_u32()
+    let phase: u32 = state[ST_PHASE].to_u32()
+
+    if (input_mask & IN_TELEMETRY) != 0 {
+        state[ST_SHOW_TELEM] = if state[ST_SHOW_TELEM] > 0.5 { 0.0 } else { 1.0 }
+    }
+
+    // Keep vehicles rolling smoothly on the title screen for a living city!
+    let vh_cnt: u64 = state[ST_VEH_COUNT].to_u64()
+    if phase == PHASE_TITLE || phase == PHASE_PLAY {
+        let hx_r: f32 = state[ST_HX]
+        let hz_r: f32 = state[ST_HZ]
+        let hr_r: f32 = state[ST_RADIUS]
+        let sdt_v: f32 = if phase == PHASE_TITLE { dt } else { dt * state[ST_TIME_SCALE] }
+        let vi: u64 = 0
+        while vi < vh_cnt {
+            let b: u64 = vi * VEH_STRIDE
+            let st: u32 = vehs[b + VF_STATE].to_u32()
+            if st == ES_INTACT || st == ES_FLEEING {
+                let vx: f32 = vehs[b + VF_X]
+                let vz: f32 = vehs[b + VF_Z]
+                let axis: u32 = vehs[b + VF_AXIS].to_u32()
+                let dir: f32 = vehs[b + VF_DIR]
+                let spd: f32 = vehs[b + VF_SPEED]
+                let rad: f32 = vehs[b + VF_RADIUS]
+                if phase == PHASE_PLAY {
+                    let dx: f32 = hx_r - vx
+                    let dz: f32 = hz_r - vz
+                    let d: f32 = sqrt_f32(dx * dx + dz * dz) + 0.01
+                    let edible: bool = rad < hr_r * 0.94
+                    if edible && d < hr_r * 4.4 {
+                        vehs[b + VF_STATE] = ES_PULLING.to_f32()
+                        vi += 1
+                        continue
+                    } else if d < hr_r * 7.5 + 10.0 {
+                        vehs[b + VF_STATE] = ES_FLEEING.to_f32()
+                        spd = spd * 1.45
+                    } else {
+                        vehs[b + VF_STATE] = ES_INTACT.to_f32()
+                    }
+                }
+                if axis == 0 {
+                    vx += dir * spd * sdt_v
+                    if vx > 362.0 { vx = -362.0 } else if vx < -362.0 { vx = 362.0 }
+                    vehs[b + VF_X] = vx
+                    vehs[b + VF_ROT] = if dir > 0.0 { 0.0 } else { PI }
+                } else {
+                    vz += dir * spd * sdt_v
+                    if vz > 362.0 { vz = -362.0 } else if vz < -362.0 { vz = 362.0 }
+                    vehs[b + VF_Z] = vz
+                    vehs[b + VF_ROT] = if dir > 0.0 { HALF_PI } else { -HALF_PI }
+                }
+            }
+            vi += 1
+        }
+    }
+
+    if phase == PHASE_TITLE {
+        state[ST_ELAPSED] = state[ST_ELAPSED] + dt
+        let a: f32 = state[ST_ELAPSED] * 0.14
+        state[ST_CAM_X] = cos_f32(a) * 3.5
+        state[ST_CAM_Z] = 6.5 + sin_f32(a) * 2.5
+        state[ST_CAM_DIST] = 20.5
+        let cr_c: u64 = state[ST_CROWD_COUNT].to_u64()
+        let ci: u64 = 0
+        while ci < cr_c {
+            let b: u64 = ci * CROWD_STRIDE
+            let ox: f32 = crowd[b + CF_X]
+            let oz: f32 = crowd[b + CF_Z]
+            if abs_f32(ox) < 38.0 && abs_f32(oz) < 38.0 {
+                let ph: f32 = crowd[b + CF_PHASE] + dt * 4.2
+                crowd[b + CF_PHASE] = ph
+                let ang: f32 = ph * 0.20 + ci.to_f32() * 1.1
+                let dx_w: f32 = cos_f32(ang)
+                let dz_w: f32 = sin_f32(ang)
+                let spd_w: f32 = if crowd[b + CF_KIND].to_u32() == CK_GOOSE { 1.35 } else { 0.95 }
+                crowd[b + CF_VX] = dx_w
+                crowd[b + CF_VZ] = dz_w
+                let nx: f32 = ox + dx_w * spd_w * dt
+                let nz: f32 = oz + dz_w * spd_w * dt
+                if nx * nx + nz * nz > 22.0 {
+                    crowd[b + CF_X] = clamp_f32(nx, -34.0, 34.0)
+                    crowd[b + CF_Z] = clamp_f32(nz, -34.0, 34.0)
+                }
+            }
+            ci += 1
+        }
+        if (input_mask & IN_START) != 0 {
+            state[ST_PHASE] = PHASE_PLAY.to_f32()
+            state[ST_ELAPSED] = 0.0
+            state[ST_GULP] = 0.45
+        }
+        return
+    }
+
+    if phase == PHASE_IMPLODE {
+        let it: f32 = state[ST_IMPLODE_T] + dt
+        state[ST_IMPLODE_T] = it
+        state[ST_SHAKE_MAG] = 5.0 * (1.0 - it * 0.35)
+        if it >= 1.15 {
+            step_spew_init(mut state, mut p_meta, mut pile_h)
+        }
+        return
+    }
+
+    if phase == PHASE_SPEW {
+        let st: f32 = state[ST_SPEW_T] + dt
+        state[ST_SPEW_T] = st
+        spawn_spew_batch(mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, swallow_log, dt)
+        if st > 2.6 {
+            state[ST_EARTH_DROPPED] = 1.0
+            let ey: f32 = state[ST_EARTH_Y]
+            let evy: f32 = state[ST_EARTH_VY] + 320.0 * dt
+            ey += evy * dt
+            let floor_y: f32 = FB_H.to_f32() - pile_h[FB_W / 2] - 40.0
+            if ey > floor_y {
+                ey = floor_y
+                if evy > 24.0 {
+                    evy = -evy * 0.42
+                    push_audio_event(mut state, EV_SPEW_THUD, 0.5, 0.85, 10.0)
+                } else { evy = 0.0 }
+            }
+            state[ST_EARTH_Y] = ey
+            state[ST_EARTH_VY] = evy
+        }
+        let i: u64 = 0
+        while i < 90000 {
+            let mk: u32 = meta_kind(p_meta[i])
+            if mk == PK_SPEW_BLOOD || mk == PK_SPEW_ITEM {
+                let px: f32 = p_pos[P_OFF_X + i]
+                let py: f32 = p_pos[P_OFF_Y + i]
+                let vx: f32 = p_vel[P_OFF_X + i]
+                let vy: f32 = p_vel[P_OFF_Y + i] + 560.0 * dt
+                px += vx * dt
+                py += vy * dt
+                if px < 2.0 { px = 2.0; vx = -vx * 0.5 }
+                else if px > (FB_W.to_f32() - 3.0) { px = FB_W.to_f32() - 3.0; vx = -vx * 0.5 }
+                let bx: u64 = clamp_f32(px, 0.0, (FB_W - 1).to_f32()).to_u64()
+                let floor_y: f32 = FB_H.to_f32() - 1.0 - pile_h[bx]
+                if py >= floor_y {
+                    py = floor_y
+                    p_vel[P_OFF_X + i] = 0.0
+                    p_vel[P_OFF_Y + i] = 0.0
+                    p_pos[P_OFF_X + i] = px
+                    p_pos[P_OFF_Y + i] = py
+                    p_meta[i] = set_meta_life(p_meta[i], 0)
+                    let add_h: f32 = if mk == PK_SPEW_ITEM { 0.42 } else { 0.16 }
+                    pile_h[bx] = min_f32(pile_h[bx] + add_h, FB_H.to_f32() - 88.0)
+                    if bx > 1 { pile_h[bx - 1] = max_f32(pile_h[bx - 1], pile_h[bx] - 1.4) }
+                    if bx < PILE_BINS - 2 { pile_h[bx + 1] = max_f32(pile_h[bx + 1], pile_h[bx] - 1.4) }
+                } else {
+                    p_pos[P_OFF_X + i] = px
+                    p_pos[P_OFF_Y + i] = py
+                    p_vel[P_OFF_X + i] = vx
+                    p_vel[P_OFF_Y + i] = vy
+                }
+            }
+            i += 1
+        }
+        return
+    }
+
+    // --- PHASE_PLAY ---
+    let slowmo: f32 = state[ST_SLOWMO]
+    let time_scale: f32 = if slowmo > 0.0 {
+        state[ST_SLOWMO] = max_f32(0.0, slowmo - dt)
+        0.34
+    } else { 1.0 }
+    state[ST_TIME_SCALE] = time_scale
+    let sdt: f32 = dt * time_scale
+    state[ST_ELAPSED] = state[ST_ELAPSED] + dt
+
+    if state[ST_MULT_TIMER] > 0.0 {
+        state[ST_MULT_TIMER] = max_f32(0.0, state[ST_MULT_TIMER] - dt)
+        if state[ST_MULT_TIMER] == 0.0 { state[ST_MULT] = 1.0 }
+    }
+    state[ST_MULT_POP] = max_f32(0.0, state[ST_MULT_POP] - dt * 3.8)
+    if state[ST_STREAK_TIMER] > 0.0 {
+        state[ST_STREAK_TIMER] = max_f32(0.0, state[ST_STREAK_TIMER] - dt)
+    }
+    if state[ST_BANNER_TIMER] > 0.0 { state[ST_BANNER_TIMER] = max_f32(0.0, state[ST_BANNER_TIMER] - dt) }
+    state[ST_GULP] = max_f32(0.0, state[ST_GULP] - dt * 2.8)
+    state[ST_SHAKE_MAG] = max_f32(0.0, state[ST_SHAKE_MAG] - dt * 4.5)
+
+    // QA shortcuts for testing every zone & tier (F8 = grow, F9 = warp)
+    if (input_mask & IN_QA_GROW) != 0 {
+        state[ST_TARGET_RADIUS] = min_f32(state[ST_TARGET_RADIUS] + 30.0, 195.0)
+        state[ST_RADIUS] = state[ST_TARGET_RADIUS]
+        check_tier_up(mut state)
+    }
+    if (input_mask & IN_QA_WARP) != 0 {
+        let wi: u32 = state[ST_QA_WARP_IDX].to_u32() % 5
+        state[ST_QA_WARP_IDX] = (wi + 1).to_f32()
+        match wi {
+            0 => { state[ST_HX] = 44.0; state[ST_HZ] = 44.0 }    // Main Street Intersection!
+            1 => { state[ST_HX] = 66.0; state[ST_HZ] = 66.0 }    // Suburbs / Shops & Houses!
+            2 => { state[ST_HX] = 286.0; state[ST_HZ] = 286.0 }  // Mega-Downtown Skyscrapers!
+            3 => { state[ST_HX] = 374.0; state[ST_HZ] = 0.0 }    // Beach, Coast & Rocky Cliffs!
+            _ => { state[ST_HX] = 0.0; state[ST_HZ] = 6.5 }      // Grand Central Park!
+        }
+    }
+
+    let hr: f32 = lerp_f32(state[ST_RADIUS], state[ST_TARGET_RADIUS], clamp_f32(dt * 4.5, 0.0, 1.0))
+    state[ST_RADIUS] = hr
+    check_tier_up(mut state)
+
+    let ix: f32 = move_dx
+    let iz: f32 = move_dy
+    if (input_mask & IN_LEFT) != 0 { ix -= 1.0 }
+    if (input_mask & IN_RIGHT) != 0 { ix += 1.0 }
+    if (input_mask & IN_UP) != 0 { iz -= 1.0 }
+    if (input_mask & IN_DOWN) != 0 { iz += 1.0 }
+    let ilen: f32 = sqrt_f32(ix * ix + iz * iz)
+    if ilen > 1.0 { ix = ix / ilen; iz = iz / ilen }
+    let max_speed: f32 = 8.8 + hr * 1.15
+    let hvx: f32 = lerp_f32(state[ST_HVX], ix * max_speed, clamp_f32(dt * 9.0, 0.0, 1.0))
+    let hvz: f32 = lerp_f32(state[ST_HVZ], iz * max_speed, clamp_f32(dt * 9.0, 0.0, 1.0))
+    let hx: f32 = clamp_f32(state[ST_HX] + hvx * sdt, -520.0, 520.0)
+    let hz: f32 = clamp_f32(state[ST_HZ] + hvz * sdt, -520.0, 520.0)
+    state[ST_HX] = hx
+    state[ST_HZ] = hz
+    state[ST_HVX] = hvx
+    state[ST_HVZ] = hvz
+
+    let target_dist: f32 = 13.5 + hr * 4.4
+    state[ST_CAM_DIST] = lerp_f32(state[ST_CAM_DIST], target_dist, clamp_f32(dt * 3.0, 0.0, 1.0))
+    state[ST_CAM_X] = lerp_f32(state[ST_CAM_X], hx + hvx * 0.22, clamp_f32(dt * 5.0, 0.0, 1.0))
+    state[ST_CAM_Z] = lerp_f32(state[ST_CAM_Z], hz + hvz * 0.22, clamp_f32(dt * 5.0, 0.0, 1.0))
+    let sh: f32 = state[ST_SHAKE_MAG]
+    state[ST_SHAKE_X] = (state_rand(mut state) - 0.5) * 2.0 * sh
+    state[ST_SHAKE_Y] = (state_rand(mut state) - 0.5) * 2.0 * sh
+
+    // === 1) Step 3,600 Animated Crowd Agents (with distant throttling & accurate facing) ===
+    let cr_cnt: u64 = state[ST_CROWD_COUNT].to_u64()
+    let far_cut: f32 = hr * 9.0 + 48.0
+    let ci: u64 = 0
+    while ci < cr_cnt {
+        let b: u64 = ci * CROWD_STRIDE
+        let st: u32 = crowd[b + CF_STATE].to_u32()
+        if st != ES_SWALLOWED {
+            let ox: f32 = crowd[b + CF_X]
+            let oy: f32 = crowd[b + CF_Y]
+            let oz: f32 = crowd[b + CF_Z]
+            let dx: f32 = hx - ox
+            let dz: f32 = hz - oz
+            let adx: f32 = abs_f32(dx)
+            let adz: f32 = abs_f32(dz)
+            if adx + adz > far_cut && ((frame_u + ci.to_u32()) & 3) != 0 {
+                ci += 1
+                continue
+            }
+            let kind: u32 = crowd[b + CF_KIND].to_u32()
+            let rad: f32 = if kind == CK_PED { 0.58 } else if kind == CK_GOOSE { 0.44 } else { 0.36 }
+            let d: f32 = sqrt_f32(dx * dx + dz * dz) + 0.01
+            let edible: bool = rad < hr * 0.94
+            if edible && d < hr * 4.5 {
+                let sw_t: f32 = crowd[b + CF_SWALLOW_T] + sdt * 1.9
+                crowd[b + CF_SWALLOW_T] = min_f32(sw_t, 1.0)
+                crowd[b + CF_STATE] = ES_PULLING.to_f32()
+                crowd[b + CF_PHASE] = crowd[b + CF_PHASE] + sdt * 20.0
+                let inv_d: f32 = 1.0 / d
+                let pull: f32 = (14.0 + hr * 3.8) / (0.45 + d / max_f32(1.0, hr))
+                let vx: f32 = crowd[b + CF_VX] + (dx * inv_d * pull - dz * inv_d * pull * 0.5) * sdt
+                let vz: f32 = crowd[b + CF_VZ] + (dz * inv_d * pull + dx * inv_d * pull * 0.5) * sdt
+                crowd[b + CF_VX] = vx * 0.90
+                crowd[b + CF_VZ] = vz * 0.90
+                crowd[b + CF_X] = ox + vx * sdt
+                crowd[b + CF_Z] = oz + vz * sdt
+                crowd[b + CF_Y] = oy + (0.6 - oy) * sdt * 2.5
+                if ((frame_u + ci.to_u32()) % 4) == 0 {
+                    spawn_intestine_rope(mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, ox, oy + 0.9, oz, hx, hz, 22, state[ST_ELAPSED] * 9.0 + ci.to_f32())
+                    spawn_blood_and_foam(mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, mut blood_grid, ox, oy + 0.7, oz, rad, 14, 6)
+                }
+                if d < hr * 0.85 {
+                    crowd[b + CF_STATE] = ES_SWALLOWED.to_f32()
+                    let col: u32 = std.f32.to_bits(crowd[b + CF_COLOR])
+                    let g_k: f32 = if kind == CK_PED { 0.055 } else if kind == CK_GOOSE || kind == CK_DOG { 0.048 } else { 0.040 }
+                    record_swallow(mut state, mut swallow_log, kind, col, rad, g_k, kind.to_f32())
+                    spawn_intestine_rope(mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, ox, oy + 0.8, oz, hx, hz, 34, state[ST_ELAPSED] * 7.0)
+                    spawn_intestine_rope(mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, ox, oy + 0.6, oz, hx, hz, 28, state[ST_ELAPSED] * 7.0 + 2.1)
+                    spawn_blood_and_foam(mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, mut blood_grid, ox, oy + 0.6, oz, rad, 110, 44)
+                    spawn_gibs(mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, ox, oy + 0.8, oz, rad, 18)
+                    if kind == CK_GOOSE || kind == CK_PIGEON {
+                        let f1: u32 = if kind == CK_GOOSE { pack_rgba(250, 250, 244) } else { pack_rgba(168, 180, 198) }
+                        let f2: u32 = if kind == CK_GOOSE { pack_rgba(232, 232, 224) } else { pack_rgba(92, 102, 122) }
+                        spawn_debris(mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, ox, oy + 0.7, oz, rad, f1, f2, 34)
+                    }
+                    spawn_accretion_burst(mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, col, 28)
+                }
+            } else if d < hr * 8.5 + 8.0 {
+                crowd[b + CF_STATE] = ES_FLEEING.to_f32()
+                crowd[b + CF_PHASE] = crowd[b + CF_PHASE] + sdt * 14.0
+                let inv_d: f32 = 1.0 / d
+                let spd: f32 = if kind == CK_PIGEON { 5.8 } else if kind == CK_GOOSE { 5.2 } else if kind == CK_DOG { 4.8 } else { 3.6 }
+                crowd[b + CF_VX] = -dx * inv_d
+                crowd[b + CF_VZ] = -dz * inv_d
+                crowd[b + CF_X] = clamp_f32(ox - dx * inv_d * spd * sdt, -358.0, 358.0)
+                crowd[b + CF_Z] = clamp_f32(oz - dz * inv_d * spd * sdt, -358.0, 358.0)
+            } else {
+                let step_dt: f32 = if adx + adz > far_cut { sdt * 4.0 } else { sdt }
+                let home: f32 = crowd[b + CF_HOME]
+                crowd[b + CF_STATE] = ES_INTACT.to_f32()
+                crowd[b + CF_PHASE] = crowd[b + CF_PHASE] + step_dt * 4.0
+                if home == 1.0 {
+                    // Sidewalk walker locked cleanly to X axis!
+                    let dir_x: f32 = if (ci & 1) == 0 { 1.0 } else { -1.0 }
+                    let nx: f32 = ox + dir_x * 1.15 * step_dt
+                    if nx > 350.0 { nx = -350.0 } else if nx < -350.0 { nx = 350.0 }
+                    crowd[b + CF_VX] = dir_x
+                    crowd[b + CF_VZ] = 0.0
+                    crowd[b + CF_X] = nx
+                } else if home == 2.0 {
+                    // Sidewalk walker locked cleanly to Z axis!
+                    let dir_z: f32 = if (ci & 1) == 0 { 1.0 } else { -1.0 }
+                    let nz: f32 = oz + dir_z * 1.15 * step_dt
+                    if nz > 350.0 { nz = -350.0 } else if nz < -350.0 { nz = 350.0 }
+                    crowd[b + CF_VX] = 0.0
+                    crowd[b + CF_VZ] = dir_z
+                    crowd[b + CF_Z] = nz
+                } else if home == 0.0 {
+                    // Park stroller: stay inside park lawn & outside fountain!
+                    let ph: f32 = crowd[b + CF_PHASE] * 0.22 + ci.to_f32()
+                    let wx_d: f32 = cos_f32(ph)
+                    let wz_d: f32 = sin_f32(ph)
+                    let nx: f32 = ox + wx_d * 0.85 * step_dt
+                    let nz: f32 = oz + wz_d * 0.85 * step_dt
+                    let r2: f32 = nx * nx + nz * nz
+                    if r2 > 30.0 && r2 < 1120.0 {
+                        crowd[b + CF_VX] = wx_d
+                        crowd[b + CF_VZ] = wz_d
+                        crowd[b + CF_X] = nx
+                        crowd[b + CF_Z] = nz
+                    }
+                } else {
+                    // Yard / plaza / beach stroller: tiny local loop so NPCs never clip walls or roads!
+                    let ph: f32 = crowd[b + CF_PHASE] * 0.30 + ci.to_f32()
+                    let wx_d: f32 = cos_f32(ph)
+                    let wz_d: f32 = sin_f32(ph)
+                    crowd[b + CF_VX] = wx_d
+                    crowd[b + CF_VZ] = wz_d
+                    crowd[b + CF_X] = clamp_f32(ox + wx_d * 0.42 * step_dt, -396.0, 396.0)
+                    crowd[b + CF_Z] = clamp_f32(oz + wz_d * 0.42 * step_dt, -396.0, 396.0)
+                }
+            }
+        }
+        ci += 1
+    }
+
+    // === 2) Step Pulled Vehicles ===
+    let vi2: u64 = 0
+    while vi2 < vh_cnt {
+        let b: u64 = vi2 * VEH_STRIDE
+        if vehs[b + VF_STATE].to_u32() == ES_PULLING {
+            let ox: f32 = vehs[b + VF_X]
+            let oz: f32 = vehs[b + VF_Z]
+            let rad: f32 = vehs[b + VF_RADIUS]
+            let sw_t: f32 = vehs[b + VF_SWALLOW_T] + sdt * 1.4
+            vehs[b + VF_SWALLOW_T] = min_f32(sw_t, 1.0)
+            let dx: f32 = hx - ox
+            let dz: f32 = hz - oz
+            let d: f32 = sqrt_f32(dx * dx + dz * dz) + 0.01
+            let inv_d: f32 = 1.0 / d
+            let pull: f32 = (12.0 + hr * 3.2) / (0.55 + d / max_f32(1.0, hr))
+            vehs[b + VF_X] = ox + dx * inv_d * pull * sdt
+            vehs[b + VF_Z] = oz + dz * inv_d * pull * sdt
+            vehs[b + VF_Y] = vehs[b + VF_Y] + sdt * 1.4
+            vehs[b + VF_ROT] = vehs[b + VF_ROT] + sdt * 3.2
+            if ((frame_u + vi2.to_u32()) % 4) == 0 {
+                spawn_debris(mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, ox, 0.9, oz, rad * 0.65, pack_rgba(44, 46, 52), pack_rgba(148, 224, 255), 14)
+                spawn_debris(mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, ox, 1.1, oz, rad * 0.50, pack_rgba(255, 198, 72), pack_rgba(168, 236, 255), 6)
+            }
+            if d < hr * 0.88 {
+                vehs[b + VF_STATE] = ES_SWALLOWED.to_f32()
+                let col: u32 = std.f32.to_bits(vehs[b + VF_COLOR])
+                let kind: u32 = vehs[b + VF_KIND].to_u32()
+                record_swallow(mut state, mut swallow_log, 4, col, rad, 0.080, if kind == VK_BUS { 5.0 } else { 4.0 })
+                spawn_blood_and_foam(mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, mut blood_grid, ox, 1.2, oz, rad, 340, 120)
+                spawn_debris(mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, ox, 1.0, oz, rad, col, pack_rgba(148, 224, 255), 220)
+                spawn_intestine_rope(mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, ox, 1.2, oz, hx, hz, 34, state[ST_ELAPSED] * 6.0)
+                spawn_accretion_burst(mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, col, 160)
+                if kind == VK_BUS { state[ST_SLOWMO] = max_f32(state[ST_SLOWMO], 0.14) }
+            }
+        }
+        vi2 += 1
+    }
+
+    // === 3) Step Props ===
+    let pr_cnt: u64 = state[ST_PROP_COUNT].to_u64()
+    let pi: u64 = 0
+    while pi < pr_cnt {
+        let b: u64 = pi * PROP_STRIDE
+        let st: u32 = props[b + PF_STATE].to_u32()
+        if st != ES_SWALLOWED {
+            let ox: f32 = props[b + PF_X]
+            let oz: f32 = props[b + PF_Z]
+            let rad: f32 = props[b + PF_RADIUS]
+            let dx: f32 = hx - ox
+            let dz: f32 = hz - oz
+            let d: f32 = sqrt_f32(dx * dx + dz * dz) + 0.01
+            if rad < hr * 0.94 && d < hr * 4.4 {
+                props[b + PF_STATE] = ES_PULLING.to_f32()
+                props[b + PF_SWALLOW_T] = min_f32(props[b + PF_SWALLOW_T] + sdt * 1.4, 1.0)
+                let inv_d: f32 = 1.0 / d
+                let pull: f32 = (10.0 + hr * 2.8) / (0.6 + d / max_f32(1.0, hr))
+                props[b + PF_X] = ox + dx * inv_d * pull * sdt
+                props[b + PF_Z] = oz + dz * inv_d * pull * sdt
+                if d < hr * 0.88 {
+                    props[b + PF_STATE] = ES_SWALLOWED.to_f32()
+                    let col: u32 = std.f32.to_bits(props[b + PF_COLOR])
+                    record_swallow(mut state, mut swallow_log, 2, col, rad, 0.075, 2.0)
+                    spawn_debris(mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, ox, 1.4, oz, rad, col, pack_rgba(248, 244, 234), 120)
+                    spawn_accretion_burst(mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, col, 65)
+                }
+            }
+        }
+        pi += 1
+    }
+
+    // === 4) Step Buildings (Curved 3D Vertex Spaghettification + Shatter!) ===
+    let bl_cnt: u64 = state[ST_BLDG_COUNT].to_u64()
+    let bi: u64 = 0
+    while bi < bl_cnt {
+        let b: u64 = bi * BLDG_STRIDE
+        let st: u32 = bldgs[b + BF_STATE].to_u32()
+        if st != ES_SWALLOWED {
+            let ox: f32 = bldgs[b + BF_X]
+            let oz: f32 = bldgs[b + BF_Z]
+            let rad: f32 = bldgs[b + BF_RADIUS]
+            let kind: u32 = bldgs[b + BF_KIND].to_u32()
+            let dx: f32 = hx - ox
+            let dz: f32 = hz - oz
+            let d: f32 = sqrt_f32(dx * dx + dz * dz) + 0.01
+            if kind == BK_CORE {
+                if hr >= R_CORE_UNLOCK && d < hr * 1.18 {
+                    bldgs[b + BF_STATE] = ES_SWALLOWED.to_f32()
+                    state[ST_PHASE] = PHASE_IMPLODE.to_f32()
+                    state[ST_IMPLODE_T] = 0.0
+                    state[ST_SHAKE_MAG] = 5.0
+                    state[ST_SLOWMO] = 0.0
+                    push_audio_event(mut state, EV_PLANET, 0.5, 1.0, 10.0)
+                }
+            } else if rad < hr * 0.94 && d < hr * 4.4 {
+                bldgs[b + BF_STATE] = ES_PULLING.to_f32()
+                let sw_t: f32 = bldgs[b + BF_SWALLOW_T] + sdt * 0.85
+                bldgs[b + BF_SWALLOW_T] = min_f32(sw_t, 1.0)
+                if (frame_u % 3) == 0 {
+                    let c1: u32 = std.f32.to_bits(bldgs[b + BF_COL1])
+                    let c2: u32 = std.f32.to_bits(bldgs[b + BF_COL2])
+                    spawn_debris(mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, ox, bldgs[b + BF_H] * 0.4, oz, rad * 0.7, c1, c2, 42)
+                    spawn_debris(mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, ox, bldgs[b + BF_H] * 0.45, oz, rad * 0.6, pack_rgba(168, 236, 255), pack_rgba(255, 184, 58), 14)
+                }
+                let inv_d: f32 = 1.0 / d
+                let pull: f32 = (4.5 + hr * 1.8) / (0.65 + d / max_f32(1.0, hr))
+                bldgs[b + BF_X] = ox + dx * inv_d * pull * sdt
+                bldgs[b + BF_Z] = oz + dz * inv_d * pull * sdt
+                if d < hr * 0.85 {
+                    bldgs[b + BF_STATE] = ES_SWALLOWED.to_f32()
+                    let c1: u32 = std.f32.to_bits(bldgs[b + BF_COL1])
+                    let c2: u32 = std.f32.to_bits(bldgs[b + BF_COL2])
+                    record_swallow(mut state, mut swallow_log, 6 + kind, c1, rad, 0.095, (6 + kind).to_f32())
+                    spawn_debris(mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, ox, bldgs[b + BF_H] * 0.35, oz, rad, c1, c2, 950)
+                    spawn_blood_and_foam(mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, mut blood_grid, ox, 4.0, oz, rad, 650, 260)
+                    spawn_accretion_burst(mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, c2, 650)
+                    state[ST_SLOWMO] = max_f32(state[ST_SLOWMO], 0.28)
+                }
+            }
+        }
+        bi += 1
+    }
+
+    if (frame_u & 1) == 0 {
+        step_blood_grid(mut state, mut blood_grid, mut p_pos, mut p_vel, mut p_col, mut p_meta, dt * 2.0)
+    }
+
+    // === 5) Step Dedicated 1M Dynamic Particle Pool ===
+    let active: u64 = state[ST_ACTIVE_PTS].to_u64()
+    let i: u64 = 0
+    while i < active {
+        let m: u32 = p_meta[i]
+        let mk: u32 = meta_kind(m)
+        if mk == PK_INTESTINE {
+            let px: f32 = p_pos[P_OFF_X + i]
+            let py: f32 = p_pos[P_OFF_Y + i]
+            let pz: f32 = p_pos[P_OFF_Z + i]
+            let dx: f32 = hx - px
+            let dz: f32 = hz - pz
+            let d: f32 = sqrt_f32(dx * dx + dz * dz) + 0.08
+            let inv_d: f32 = 1.0 / d
+            let life: u32 = meta_life(m)
+            let writhe: f32 = sin_f32(life.to_f32() * 0.55 + state[ST_ELAPSED] * 14.0) * 5.2
+            let pull: f32 = (26.0 + hr * 5.2) / (0.4 + d * 0.16)
+            let vx: f32 = p_vel[P_OFF_X + i] * 0.90 + (dx * inv_d * pull - dz * inv_d * (pull * 0.45 + writhe)) * sdt
+            let vz: f32 = p_vel[P_OFF_Z + i] * 0.90 + (dz * inv_d * pull + dx * inv_d * (pull * 0.45 + writhe)) * sdt
+            let vy: f32 = p_vel[P_OFF_Y + i] * 0.92 + ((-0.3 - py) * 4.0) * sdt
+            p_vel[P_OFF_X + i] = vx; p_vel[P_OFF_Y + i] = vy; p_vel[P_OFF_Z + i] = vz
+            p_pos[P_OFF_X + i] = px + vx * sdt; p_pos[P_OFF_Y + i] = max_f32(0.06, py + vy * sdt); p_pos[P_OFF_Z + i] = pz + vz * sdt
+            if d < hr * 0.68 || life <= 1 { p_meta[i] = 0 } else { p_meta[i] = set_meta_life(m, life - 1) }
+        } else if mk == PK_BLOOD_BURST || mk == PK_BLOOD_STREAM || mk == PK_FOAM || mk == PK_GIB || mk == PK_DEBRIS {
+            let px: f32 = p_pos[P_OFF_X + i]
+            let py: f32 = p_pos[P_OFF_Y + i]
+            let pz: f32 = p_pos[P_OFF_Z + i]
+            let dx: f32 = hx - px
+            let dz: f32 = hz - pz
+            let d: f32 = sqrt_f32(dx * dx + dz * dz) + 0.1
+            let inv_d: f32 = 1.0 / d
+            let pull: f32 = (16.0 + hr * 4.6) / (0.5 + d * 0.22)
+            let vx: f32 = p_vel[P_OFF_X + i] + (dx * inv_d * pull - dz * inv_d * pull * 0.65) * sdt
+            let vz: f32 = p_vel[P_OFF_Z + i] + (dz * inv_d * pull + dx * inv_d * pull * 0.65) * sdt
+            let vy: f32 = p_vel[P_OFF_Y + i] - (if mk == PK_GIB { 14.0 } else { 11.5 }) * sdt
+            let ny: f32 = py + vy * sdt
+            if ny < 0.06 {
+                ny = 0.06
+                vy = if mk == PK_GIB || mk == PK_DEBRIS { -vy * 0.32 } else { 0.0 }
+                vx *= 0.84; vz *= 0.84
+            }
+            p_pos[P_OFF_X + i] = px + vx * sdt; p_pos[P_OFF_Y + i] = ny; p_pos[P_OFF_Z + i] = pz + vz * sdt
+            p_vel[P_OFF_X + i] = vx * 0.96; p_vel[P_OFF_Y + i] = vy; p_vel[P_OFF_Z + i] = vz * 0.96
+            let life: u32 = meta_life(m)
+            if d < hr * 0.70 || life <= 1 { p_meta[i] = 0 } else { p_meta[i] = set_meta_life(m, life - 1) }
+        } else if mk == PK_ACCRETION {
+            let r_mul: f32 = p_vel[P_OFF_X + i]
+            let ang: f32 = p_vel[P_OFF_Y + i] + p_vel[P_OFF_Z + i] * sdt
+            let ring: f32 = r_mul * hr
+            p_vel[P_OFF_Y + i] = ang
+            if (meta_owner(m) & 1) == 1 {
+                p_pos[P_OFF_X + i] = hx + cos_f32(ang) * ring
+                p_pos[P_OFF_Y + i] = sin_f32(ang) * ring * 0.85
+                p_pos[P_OFF_Z + i] = hz + sin_f32(ang) * ring * 0.25
+            } else {
+                p_pos[P_OFF_X + i] = hx + cos_f32(ang) * ring
+                p_pos[P_OFF_Y + i] = hr * 0.14 + sin_f32(ang * 2.0) * hr * 0.10
+                p_pos[P_OFF_Z + i] = hz + sin_f32(ang) * ring
+            }
+        }
+        i += 1
+    }
+}

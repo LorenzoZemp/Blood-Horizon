@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+  <title>BLOOD HORIZON</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%; height: 100%;
+      background: #050208;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      touch-action: none;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    canvas {
+      width: 100vw;
+      height: 100vh;
+      object-fit: contain;
+      cursor: crosshair;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="c" width="960" height="540"></canvas>
+  <script>
+  (async () => {
+    const FB_W = 960, FB_H = 540, FB_PIXELS = FB_W * FB_H;
+    const MAX_PARTICLES = 1_000_000;
+    const MAX_CROWD = 4096, CROWD_STRIDE = 12;
+    const MAX_VEHICLES = 768, VEH_STRIDE = 16;
+    const MAX_BUILDINGS = 1024, BLDG_STRIDE = 16;
+    const MAX_PROPS = 1536, PROP_STRIDE = 12;
+    const BLOOD_N = 192 * 192;
+    const SWALLOW_LOG_MAX = 512;
+    const PILE_BINS = 960;
+    const STATE_LEN = 256;
+    const AUDIO_STATE_LEN = 1024;
+    const AUDIO_CHUNK = 1024;
+
+    const IN_LEFT = 1, IN_RIGHT = 2, IN_UP = 4, IN_DOWN = 8;
+    const IN_START = 16, IN_RESTART = 32, IN_MUTE = 64, IN_QA_GROW = 128;
+    const IN_TELEMETRY = 256, IN_QA_WARP = 512;
+
+    const canvas = document.getElementById('c');
+    const ctx = canvas.getContext('2d', { alpha: false });
+    const imgData = ctx.createImageData(FB_W, FB_H);
+
+    // Load freestanding Blood WASM module
+    const res = await fetch('game.wasm');
+    const bytes = await res.arrayBuffer();
+    const wasmKB = Math.round(bytes.byteLength / 1024);
+    const { instance } = await WebAssembly.instantiate(bytes, {});
+    const e = instance.exports;
+    if (e.__wasm_call_ctors) e.__wasm_call_ctors();
+
+    const alloc = (bytesLen) => {
+      const p = e.blood_alloc(bytesLen, 16) >>> 0;
+      if (!p) throw new Error('blood_alloc failed for ' + bytesLen);
+      return p;
+    };
+
+    const pState = alloc(STATE_LEN * 4);
+    const pPos = alloc(MAX_PARTICLES * 3 * 4);
+    const pVel = alloc(MAX_PARTICLES * 3 * 4);
+    const pCol = alloc(MAX_PARTICLES * 4);
+    const pMeta = alloc(MAX_PARTICLES * 4);
+    const pCrowd = alloc(MAX_CROWD * CROWD_STRIDE * 4);
+    const pVeh = alloc(MAX_VEHICLES * VEH_STRIDE * 4);
+    const pBldg = alloc(MAX_BUILDINGS * BLDG_STRIDE * 4);
+    const pProps = alloc(MAX_PROPS * PROP_STRIDE * 4);
+    const pBlood = alloc(BLOOD_N * 4);
+    const pLog = alloc(SWALLOW_LOG_MAX * 4);
+    const pPile = alloc(PILE_BINS * 4);
+    const pFbRaw = alloc(FB_PIXELS * 4);
+    const pFb = alloc(FB_PIXELS * 4);
+    const pZbuf = alloc(FB_PIXELS * 4);
+    const pAuState = alloc(AUDIO_STATE_LEN * 4);
+    const pPcm = alloc(AUDIO_CHUNK * 4);
+
+    const memU8 = () => new Uint8Array(e.memory.buffer);
+    const memF32 = (ptr, len) => new Float32Array(e.memory.buffer, ptr, len);
+
+    const initGame = (seed = (Date.now() & 0x7fffffff) | 1) => {
+      e.bh_init(
+        pState, STATE_LEN,
+        pPos, MAX_PARTICLES * 3,
+        pVel, MAX_PARTICLES * 3,
+        pCol, MAX_PARTICLES,
+        pMeta, MAX_PARTICLES,
+        pCrowd, MAX_CROWD * CROWD_STRIDE,
+        pVeh, MAX_VEHICLES * VEH_STRIDE,
+        pBldg, MAX_BUILDINGS * BLDG_STRIDE,
+        pProps, MAX_PROPS * PROP_STRIDE,
+        pBlood, BLOOD_N,
+        pAuState, AUDIO_STATE_LEN,
+        seed >>> 0,
+        wasmKB
+      );
+    };
+    initGame();
+
+    let audioCtx = null;
+    const ensureAudio = () => {
+      if (audioCtx) {
+        if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+        return;
+      }
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      audioCtx = new AC({ sampleRate: 44100 });
+      const node = audioCtx.createScriptProcessor(AUDIO_CHUNK, 0, 1);
+      node.onaudioprocess = (ev) => {
+        const out = ev.outputBuffer.getChannelData(0);
+        e.bh_audio(pState, STATE_LEN, pAuState, AUDIO_STATE_LEN, pPcm, out.length);
+        out.set(memF32(pPcm, out.length));
+      };
+      node.connect(audioCtx.destination);
+    };
+
+    let keys = 0;
+    let pendingStart = false, pendingRestart = false, pendingMute = false;
+    let pendingTelem = false, pendingQaGrow = 0, pendingQaWarp = false;
+    let dragging = false, dragX = 0, dragY = 0;
+
+    const handleActionStart = () => {
+      ensureAudio();
+      const phase = memF32(pState, STATE_LEN)[20];
+      if (phase === 0) pendingStart = true;
+      else if (phase === 3) pendingRestart = true;
+    };
+
+    window.addEventListener('keydown', (ev) => {
+      const k = ev.key.toLowerCase();
+      if (['arrowup','arrowdown','arrowleft','arrowright',' ','f8','f9'].includes(k)) ev.preventDefault();
+      if (k === 'a' || k === 'arrowleft') keys |= IN_LEFT;
+      else if (k === 'd' || k === 'arrowright') keys |= IN_RIGHT;
+      else if (k === 'w' || k === 'arrowup') keys |= IN_UP;
+      else if (k === 's' || k === 'arrowdown') keys |= IN_DOWN;
+      else if (k === 'm') pendingMute = true;
+      else if (k === 'r') pendingRestart = true;
+      else if (k === 'f') pendingTelem = true;
+      else if (k === 'f8') pendingQaGrow++;
+      else if (k === 'f9') pendingQaWarp = true;
+      handleActionStart();
+    });
+    window.addEventListener('keyup', (ev) => {
+      const k = ev.key.toLowerCase();
+      if (k === 'a' || k === 'arrowleft') keys &= ~IN_LEFT;
+      else if (k === 'd' || k === 'arrowright') keys &= ~IN_RIGHT;
+      else if (k === 'w' || k === 'arrowup') keys &= ~IN_UP;
+      else if (k === 's' || k === 'arrowdown') keys &= ~IN_DOWN;
+    });
+
+    const updateDrag = (clientX, clientY) => {
+      const rect = canvas.getBoundingClientRect();
+      dragX = Math.max(-1, Math.min(1, ((clientX - rect.left) / rect.width - 0.5) * 2.4));
+      dragY = Math.max(-1, Math.min(1, ((clientY - rect.top) / rect.height - 0.5) * 2.4));
+    };
+    canvas.addEventListener('pointerdown', (ev) => {
+      dragging = true;
+      canvas.setPointerCapture(ev.pointerId);
+      updateDrag(ev.clientX, ev.clientY);
+      handleActionStart();
+    });
+    canvas.addEventListener('pointermove', (ev) => { if (dragging) updateDrag(ev.clientX, ev.clientY); });
+    const endDrag = () => { dragging = false; dragX = 0; dragY = 0; };
+    canvas.addEventListener('pointerup', endDrag);
+    canvas.addEventListener('pointercancel', endDrag);
+
+    let last = performance.now();
+    let fpsSmooth = 60;
+    const frame = (now) => {
+      const rawDt = (now - last) / 1000;
+      const dt = Math.min(0.05, Math.max(0.001, rawDt));
+      last = now;
+      if (rawDt > 0.0005) fpsSmooth = fpsSmooth * 0.9 + (1 / rawDt) * 0.1;
+
+      if (pendingRestart) {
+        pendingRestart = false;
+        initGame();
+        memF32(pState, STATE_LEN)[20] = 1;
+      }
+
+      let mask = keys;
+      if (pendingStart) { mask |= IN_START; pendingStart = false; }
+      if (pendingMute) { mask |= IN_MUTE; pendingMute = false; }
+      if (pendingTelem) { mask |= IN_TELEMETRY; pendingTelem = false; }
+      if (pendingQaGrow > 0) { mask |= IN_QA_GROW; pendingQaGrow--; }
+      if (pendingQaWarp) { mask |= IN_QA_WARP; pendingQaWarp = false; }
+
+      memF32(pState, STATE_LEN)[53] = fpsSmooth;
+
+      e.bh_tick(
+        pState, STATE_LEN,
+        pPos, MAX_PARTICLES * 3,
+        pVel, MAX_PARTICLES * 3,
+        pCol, MAX_PARTICLES,
+        pMeta, MAX_PARTICLES,
+        pCrowd, MAX_CROWD * CROWD_STRIDE,
+        pVeh, MAX_VEHICLES * VEH_STRIDE,
+        pBldg, MAX_BUILDINGS * BLDG_STRIDE,
+        pProps, MAX_PROPS * PROP_STRIDE,
+        pBlood, BLOOD_N,
+        pLog, SWALLOW_LOG_MAX,
+        pPile, PILE_BINS,
+        pFbRaw, FB_PIXELS,
+        pFb, FB_PIXELS,
+        pZbuf, FB_PIXELS,
+        mask, dragX, dragY, dt
+      );
+
+      imgData.data.set(memU8().subarray(pFb, pFb + FB_PIXELS * 4));
+      ctx.putImageData(imgData, 0, 0);
+      requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
+  })();
+  </script>
+</body>
+</html>

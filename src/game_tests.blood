@@ -1,0 +1,211 @@
+namespace blood_horizon
+
+test "masterplanned 15x15 city keeps zero buildings on roads and populates 3800 crowd + 640 vehicles" {
+    let state = Vec.with_capacity<f32>(256)
+    let p_pos = Vec.with_capacity<f32>(MAX_PARTICLES * 3)
+    let p_vel = Vec.with_capacity<f32>(MAX_PARTICLES * 3)
+    let p_col = Vec.with_capacity<u32>(MAX_PARTICLES)
+    let p_meta = Vec.with_capacity<u32>(MAX_PARTICLES)
+    let crowd = Vec.with_capacity<f32>(MAX_CROWD * CROWD_STRIDE)
+    let vehs = Vec.with_capacity<f32>(MAX_VEHICLES * VEH_STRIDE)
+    let bldgs = Vec.with_capacity<f32>(MAX_BUILDINGS * BLDG_STRIDE)
+    let props = Vec.with_capacity<f32>(MAX_PROPS * PROP_STRIDE)
+    let blood = Vec.with_capacity<f32>(BLOOD_W * BLOOD_H)
+    let au = Vec.with_capacity<f32>(1024)
+    for _ in 0..256u64 { state.push(0.0) }
+    for _ in 0..(MAX_PARTICLES * 3) { p_pos.push(0.0); p_vel.push(0.0) }
+    for _ in 0..MAX_PARTICLES { p_col.push(0); p_meta.push(0) }
+    for _ in 0..(MAX_CROWD * CROWD_STRIDE) { crowd.push(0.0) }
+    for _ in 0..(MAX_VEHICLES * VEH_STRIDE) { vehs.push(0.0) }
+    for _ in 0..(MAX_BUILDINGS * BLDG_STRIDE) { bldgs.push(0.0) }
+    for _ in 0..(MAX_PROPS * PROP_STRIDE) { props.push(0.0) }
+    for _ in 0..(BLOOD_W * BLOOD_H) { blood.push(0.0) }
+    for _ in 0..1024u64 { au.push(0.0) }
+
+    let cnt = bh_init(
+        mut state.items.slice_mut(0, 256),
+        mut p_pos.items.slice_mut(0, MAX_PARTICLES * 3),
+        mut p_vel.items.slice_mut(0, MAX_PARTICLES * 3),
+        mut p_col.items.slice_mut(0, MAX_PARTICLES),
+        mut p_meta.items.slice_mut(0, MAX_PARTICLES),
+        mut crowd.items.slice_mut(0, MAX_CROWD * CROWD_STRIDE),
+        mut vehs.items.slice_mut(0, MAX_VEHICLES * VEH_STRIDE),
+        mut bldgs.items.slice_mut(0, MAX_BUILDINGS * BLDG_STRIDE),
+        mut props.items.slice_mut(0, MAX_PROPS * PROP_STRIDE),
+        mut blood.items.slice_mut(0, BLOOD_W * BLOOD_H),
+        mut au.items.slice_mut(0, 1024),
+        42, 72,
+    )
+    assert cnt == 3800
+    assert state[ST_VEH_COUNT] == 640.0
+    assert state[ST_BLDG_COUNT] > 350.0
+    // Verify ZERO city buildings overlap any road lane across all 16 roads!
+    let bi: u64 = 0
+    while bi < state[ST_BLDG_COUNT].to_u64() {
+        let b: u64 = bi * BLDG_STRIDE
+        let kind: u32 = bldgs[b + BF_KIND].to_u32()
+        if kind <= BK_SKYSCRAPER {
+            assert !is_on_road(bldgs[b + BF_X], bldgs[b + BF_Z])
+        }
+        bi += 1
+    }
+    // Verify ALL 640 vehicles spawn strictly on road lanes!
+    let vi: u64 = 0
+    while vi < state[ST_VEH_COUNT].to_u64() {
+        let b: u64 = vi * VEH_STRIDE
+        assert is_on_road(vehs[b + VF_X], vehs[b + VF_Z])
+        vi += 1
+    }
+}
+
+test "audio synth produces finite non-zero samples for calm and thrash metal" {
+    let state = Vec.with_capacity<f32>(256)
+    let au = Vec.with_capacity<f32>(1024)
+    let pcm = Vec.with_capacity<f32>(1024)
+    for _ in 0..256u64 { state.push(0.0) }
+    for _ in 0..1024u64 { au.push(0.0); pcm.push(0.0) }
+    init_audio(mut au.items.slice_mut(0, 1024), 77)
+    state[ST_PHASE] = PHASE_PLAY.to_f32()
+    state[ST_RADIUS] = 1.0
+    state[ST_CHAOS] = 0.0
+    let _ = bh_audio(mut state.items.slice_mut(0, 256), mut au.items.slice_mut(0, 1024), mut pcm.items.slice_mut(0, 1024))
+    let peak_calm: f32 = 0.0
+    for i in 0..1024u64 {
+        let s = pcm[i]
+        assert !std.f32.is_nan(s)
+        assert abs_f32(s) <= 1.0
+        peak_calm = max_f32(peak_calm, abs_f32(s))
+    }
+    assert peak_calm > 0.01
+
+    state[ST_RADIUS] = 68.0
+    state[ST_CHAOS] = 1.0
+    push_audio_event(mut state.items.slice_mut(0, 256), EV_SWALLOW, 0.7, 0.9, 1.0)
+    let _ = bh_audio(mut state.items.slice_mut(0, 256), mut au.items.slice_mut(0, 1024), mut pcm.items.slice_mut(0, 1024))
+    let peak_metal: f32 = 0.0
+    for i in 0..1024u64 {
+        let s = pcm[i]
+        assert !std.f32.is_nan(s)
+        assert abs_f32(s) <= 1.0
+        peak_metal = max_f32(peak_metal, abs_f32(s))
+    }
+    assert peak_metal > 0.05
+}
+
+test "full escalation reaches spew finale and fills pile heightmap" {
+    let state = Vec.with_capacity<f32>(256)
+    let p_pos = Vec.with_capacity<f32>(MAX_PARTICLES * 3)
+    let p_vel = Vec.with_capacity<f32>(MAX_PARTICLES * 3)
+    let p_col = Vec.with_capacity<u32>(MAX_PARTICLES)
+    let p_meta = Vec.with_capacity<u32>(MAX_PARTICLES)
+    let crowd = Vec.with_capacity<f32>(MAX_CROWD * CROWD_STRIDE)
+    let vehs = Vec.with_capacity<f32>(MAX_VEHICLES * VEH_STRIDE)
+    let bldgs = Vec.with_capacity<f32>(MAX_BUILDINGS * BLDG_STRIDE)
+    let props = Vec.with_capacity<f32>(MAX_PROPS * PROP_STRIDE)
+    let blood = Vec.with_capacity<f32>(BLOOD_W * BLOOD_H)
+    let slog = Vec.with_capacity<u32>(SWALLOW_LOG_MAX)
+    let pile = Vec.with_capacity<f32>(PILE_BINS)
+    let fb_raw = Vec.with_capacity<u32>(FB_PIXELS)
+    let fb = Vec.with_capacity<u32>(FB_PIXELS)
+    let zbuf = Vec.with_capacity<f32>(FB_PIXELS)
+    let au = Vec.with_capacity<f32>(1024)
+    for _ in 0..256u64 { state.push(0.0) }
+    for _ in 0..(MAX_PARTICLES * 3) { p_pos.push(0.0); p_vel.push(0.0) }
+    for _ in 0..MAX_PARTICLES { p_col.push(0); p_meta.push(0) }
+    for _ in 0..(MAX_CROWD * CROWD_STRIDE) { crowd.push(0.0) }
+    for _ in 0..(MAX_VEHICLES * VEH_STRIDE) { vehs.push(0.0) }
+    for _ in 0..(MAX_BUILDINGS * BLDG_STRIDE) { bldgs.push(0.0) }
+    for _ in 0..(MAX_PROPS * PROP_STRIDE) { props.push(0.0) }
+    for _ in 0..(BLOOD_W * BLOOD_H) { blood.push(0.0) }
+    for _ in 0..SWALLOW_LOG_MAX { slog.push(0) }
+    for _ in 0..PILE_BINS { pile.push(0.0) }
+    for _ in 0..FB_PIXELS { fb_raw.push(0); fb.push(0); zbuf.push(0.0) }
+    for _ in 0..1024u64 { au.push(0.0) }
+
+    let _ = bh_init(
+        mut state.items.slice_mut(0, 256),
+        mut p_pos.items.slice_mut(0, MAX_PARTICLES * 3),
+        mut p_vel.items.slice_mut(0, MAX_PARTICLES * 3),
+        mut p_col.items.slice_mut(0, MAX_PARTICLES),
+        mut p_meta.items.slice_mut(0, MAX_PARTICLES),
+        mut crowd.items.slice_mut(0, MAX_CROWD * CROWD_STRIDE),
+        mut vehs.items.slice_mut(0, MAX_VEHICLES * VEH_STRIDE),
+        mut bldgs.items.slice_mut(0, MAX_BUILDINGS * BLDG_STRIDE),
+        mut props.items.slice_mut(0, MAX_PROPS * PROP_STRIDE),
+        mut blood.items.slice_mut(0, BLOOD_W * BLOOD_H),
+        mut au.items.slice_mut(0, 1024),
+        99, 72,
+    )
+    let _ = bh_tick(
+        mut state.items.slice_mut(0, 256),
+        mut p_pos.items.slice_mut(0, MAX_PARTICLES * 3),
+        mut p_vel.items.slice_mut(0, MAX_PARTICLES * 3),
+        mut p_col.items.slice_mut(0, MAX_PARTICLES),
+        mut p_meta.items.slice_mut(0, MAX_PARTICLES),
+        mut crowd.items.slice_mut(0, MAX_CROWD * CROWD_STRIDE),
+        mut vehs.items.slice_mut(0, MAX_VEHICLES * VEH_STRIDE),
+        mut bldgs.items.slice_mut(0, MAX_BUILDINGS * BLDG_STRIDE),
+        mut props.items.slice_mut(0, MAX_PROPS * PROP_STRIDE),
+        mut blood.items.slice_mut(0, BLOOD_W * BLOOD_H),
+        mut slog.items.slice_mut(0, SWALLOW_LOG_MAX),
+        mut pile.items.slice_mut(0, PILE_BINS),
+        mut fb_raw.items.slice_mut(0, FB_PIXELS),
+        mut fb.items.slice_mut(0, FB_PIXELS),
+        mut zbuf.items.slice_mut(0, FB_PIXELS),
+        IN_START | IN_QA_GROW, 0.0, 0.0, 0.04,
+    )
+    // Verify quicker multiplier decay out in empty ocean where nothing gets swallowed!
+    state[ST_HX] = 500.0
+    state[ST_HZ] = 500.0
+    state[ST_MULT] = 5.0
+    state[ST_MULT_TIMER] = 1.45
+    for _ in 0..32u64 {
+        let _ = bh_tick(
+            mut state.items.slice_mut(0, 256),
+            mut p_pos.items.slice_mut(0, MAX_PARTICLES * 3),
+            mut p_vel.items.slice_mut(0, MAX_PARTICLES * 3),
+            mut p_col.items.slice_mut(0, MAX_PARTICLES),
+            mut p_meta.items.slice_mut(0, MAX_PARTICLES),
+            mut crowd.items.slice_mut(0, MAX_CROWD * CROWD_STRIDE),
+            mut vehs.items.slice_mut(0, MAX_VEHICLES * VEH_STRIDE),
+            mut bldgs.items.slice_mut(0, MAX_BUILDINGS * BLDG_STRIDE),
+            mut props.items.slice_mut(0, MAX_PROPS * PROP_STRIDE),
+            mut blood.items.slice_mut(0, BLOOD_W * BLOOD_H),
+            mut slog.items.slice_mut(0, SWALLOW_LOG_MAX),
+            mut pile.items.slice_mut(0, PILE_BINS),
+            mut fb_raw.items.slice_mut(0, FB_PIXELS),
+            mut fb.items.slice_mut(0, FB_PIXELS),
+            mut zbuf.items.slice_mut(0, FB_PIXELS),
+            0, 0.0, 0.0, 0.05,
+        )
+    }
+    assert state[ST_MULT] == 1.0
+
+    state[ST_RADIUS] = 185.0
+    state[ST_TARGET_RADIUS] = 185.0
+    state[ST_HX] = 0.0
+    state[ST_HZ] = 0.0
+    for _ in 0..90u64 {
+        let _ = bh_tick(
+            mut state.items.slice_mut(0, 256),
+            mut p_pos.items.slice_mut(0, MAX_PARTICLES * 3),
+            mut p_vel.items.slice_mut(0, MAX_PARTICLES * 3),
+            mut p_col.items.slice_mut(0, MAX_PARTICLES),
+            mut p_meta.items.slice_mut(0, MAX_PARTICLES),
+            mut crowd.items.slice_mut(0, MAX_CROWD * CROWD_STRIDE),
+            mut vehs.items.slice_mut(0, MAX_VEHICLES * VEH_STRIDE),
+            mut bldgs.items.slice_mut(0, MAX_BUILDINGS * BLDG_STRIDE),
+            mut props.items.slice_mut(0, MAX_PROPS * PROP_STRIDE),
+            mut blood.items.slice_mut(0, BLOOD_W * BLOOD_H),
+            mut slog.items.slice_mut(0, SWALLOW_LOG_MAX),
+            mut pile.items.slice_mut(0, PILE_BINS),
+            mut fb_raw.items.slice_mut(0, FB_PIXELS),
+            mut fb.items.slice_mut(0, FB_PIXELS),
+            mut zbuf.items.slice_mut(0, FB_PIXELS),
+            0, 0.0, 0.0, 0.05,
+        )
+    }
+    assert state[ST_PHASE] == PHASE_SPEW.to_f32()
+    assert pile[480] > 0.0
+    assert fb[480 + 60 * FB_W] != 0
+}

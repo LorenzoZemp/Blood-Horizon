@@ -1,0 +1,9 @@
+Package {
+    name: "blood_horizon"
+    src: "src"
+    entry: "blood_horizon.root"
+    deps: []
+    caps: []
+    test_caps: []
+    ffi: Ffi { symbols: ["bh_*"] }
+}

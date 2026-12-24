@@ -1,0 +1,219 @@
+namespace blood_horizon
+
+pub const PI: f32 = 3.14159265
+pub const TAU: f32 = 6.28318530
+pub const HALF_PI: f32 = 1.57079632
+pub const INV_TAU: f32 = 0.15915494
+
+@overflow(wrap)
+pub fn rng_next(s: u32) -> u32 {
+    let x: u32 = s
+    if x == 0 {
+        x = 0x9E37_79B9
+    }
+    x = x ^ (x << 13)
+    x = x ^ (x >> 17)
+    x = x ^ (x << 5)
+    x
+}
+
+@overflow(wrap)
+pub fn rng_unit(mut s: u32) -> (u32, f32) {
+    let n: u32 = rng_next(s)
+    let f: f32 = (n >> 8).to_f32() * 0.000000059604645
+    (n, f)
+}
+
+@overflow(wrap)
+pub fn state_rand(mut state: [f32]) -> f32 {
+    let s: u32 = std.f32.to_bits(state[ST_RNG])
+    let n: u32 = rng_next(s)
+    state[ST_RNG] = std.f32.from_bits(n)
+    (n >> 8).to_f32() * 0.000000059604645
+}
+
+pub fn state_rand_range(mut state: [f32], lo: f32, hi: f32) -> f32 {
+    lo + state_rand(mut state) * (hi - lo)
+}
+
+@overflow(wrap)
+pub fn hash_u32(x: u32) -> u32 {
+    let h: u32 = x
+    h = h ^ (h >> 16)
+    h = h * 0x7FEB_352D
+    h = h ^ (h >> 15)
+    h = h * 0x846C_A68B
+    h = h ^ (h >> 16)
+    h
+}
+
+pub fn abs_f32(x: f32) -> f32 {
+    std.f32.abs(x)
+}
+
+pub fn min_f32(a: f32, b: f32) -> f32 {
+    if a < b { a } else { b }
+}
+
+pub fn max_f32(a: f32, b: f32) -> f32 {
+    if a > b { a } else { b }
+}
+
+pub fn clamp_f32(x: f32, lo: f32, hi: f32) -> f32 {
+    if x < lo { lo } else if x > hi { hi } else { x }
+}
+
+pub fn lerp_f32(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
+
+pub fn smoothstep_f32(e0: f32, e1: f32, x: f32) -> f32 {
+    let t: f32 = clamp_f32((x - e0) / (e1 - e0), 0.0, 1.0)
+    t * t * (3.0 - 2.0 * t)
+}
+
+pub fn sqrt_f32(x: f32) -> f32 {
+    if x <= 0.0 { 0.0 } else { std.f32.sqrt(x) }
+}
+
+/// Fast range-reduced sine approximation (max error ~0.0002, zero std table bloat).
+pub fn sin_f32(x: f32) -> f32 {
+    let k: f32 = std.f32.floor(x * INV_TAU + 0.5)
+    let r: f32 = x - k * TAU
+    if r > HALF_PI {
+        r = PI - r
+    } else if r < -HALF_PI {
+        r = -PI - r
+    }
+    let r2: f32 = r * r
+    r * (1.0 - r2 * (0.16666667 - r2 * (0.00833333 - r2 * 0.00019841)))
+}
+
+pub fn cos_f32(x: f32) -> f32 {
+    sin_f32(x + HALF_PI)
+}
+
+/// Fast atan2 approximation (max error ~0.005 rad, zero std table bloat).
+pub fn atan2_f32(y: f32, x: f32) -> f32 {
+    let ax: f32 = abs_f32(x)
+    let ay: f32 = abs_f32(y)
+    let mx: f32 = max_f32(ax, ay)
+    if mx < 0.00001 {
+        return 0.0
+    }
+    let a: f32 = min_f32(ax, ay) / mx
+    let s: f32 = a * a
+    let r: f32 = ((-0.04649647 * s + 0.15931422) * s - 0.32762276) * s * a + a
+    if ay > ax {
+        r = HALF_PI - r
+    }
+    if x < 0.0 {
+        r = PI - r
+    }
+    if y < 0.0 {
+        r = -r
+    }
+    r
+}
+
+/// Fast rational tanh approximation for distortion and soft master limiting.
+pub fn tanh_fast(x: f32) -> f32 {
+    if x < -3.0 {
+        -1.0
+    } else if x > 3.0 {
+        1.0
+    } else {
+        let x2: f32 = x * x
+        x * (27.0 + x2) / (27.0 + 9.0 * x2)
+    }
+}
+
+/// Pack RGB bytes (0..255) into little-endian canvas RGBA (`0xAABBGGRR`).
+@overflow(wrap)
+pub fn pack_rgba(r: u32, g: u32, b: u32) -> u32 {
+    let cr: u32 = if r > 255 { 255 } else { r }
+    let cg: u32 = if g > 255 { 255 } else { g }
+    let cb: u32 = if b > 255 { 255 } else { b }
+    0xFF00_0000 | (cb << 16) | (cg << 8) | cr
+}
+
+@overflow(wrap)
+pub fn pack_rgba_f32(r: f32, g: f32, b: f32) -> u32 {
+    let ir: u32 = clamp_f32(r, 0.0, 255.0).to_u32()
+    let ig: u32 = clamp_f32(g, 0.0, 255.0).to_u32()
+    let ib: u32 = clamp_f32(b, 0.0, 255.0).to_u32()
+    0xFF00_0000 | (ib << 16) | (ig << 8) | ir
+}
+
+@overflow(wrap)
+pub fn lerp_rgba(a: u32, b: u32, t: f32) -> u32 {
+    let ct: f32 = clamp_f32(t, 0.0, 1.0)
+    let ar: f32 = (a & 0xFF).to_f32()
+    let ag: f32 = ((a >> 8) & 0xFF).to_f32()
+    let ab: f32 = ((a >> 16) & 0xFF).to_f32()
+    let br: f32 = (b & 0xFF).to_f32()
+    let bg: f32 = ((b >> 8) & 0xFF).to_f32()
+    let bb: f32 = ((b >> 16) & 0xFF).to_f32()
+    let rr: u32 = (ar + (br - ar) * ct).to_u32()
+    let rg: u32 = (ag + (bg - ag) * ct).to_u32()
+    let rb: u32 = (ab + (bb - ab) * ct).to_u32()
+    0xFF00_0000 | (rb << 16) | (rg << 8) | rr
+}
+
+@overflow(wrap)
+pub fn add_glow_rgba(dst: u32, src: u32, strength: f32) -> u32 {
+    let dr: u32 = dst & 0xFF
+    let dg: u32 = (dst >> 8) & 0xFF
+    let db: u32 = (dst >> 16) & 0xFF
+    let sr: u32 = ((src & 0xFF).to_f32() * strength).to_u32()
+    let sg: u32 = (((src >> 8) & 0xFF).to_f32() * strength).to_u32()
+    let sb: u32 = (((src >> 16) & 0xFF).to_f32() * strength).to_u32()
+    let rr: u32 = dr + sr
+    let rg: u32 = dg + sg
+    let rb: u32 = db + sb
+    pack_rgba(rr, rg, rb)
+}
+
+@overflow(wrap)
+pub fn scale_rgba(c: u32, k: f32) -> u32 {
+    let r: u32 = clamp_f32((c & 0xFF).to_f32() * k, 0.0, 255.0).to_u32()
+    let g: u32 = clamp_f32(((c >> 8) & 0xFF).to_f32() * k, 0.0, 255.0).to_u32()
+    let b: u32 = clamp_f32(((c >> 16) & 0xFF).to_f32() * k, 0.0, 255.0).to_u32()
+    0xFF00_0000 | (b << 16) | (g << 8) | r
+}
+
+@overflow(wrap)
+pub fn pack_meta(kind: u32, owner: u32, life: u32, flags: u32) -> u32 {
+    (kind & 0xF) | ((owner & 0xFFFF) << 4) | ((life & 0xFF) << 20) | ((flags & 0xF) << 28)
+}
+
+pub fn meta_kind(m: u32) -> u32 { m & 0xF }
+
+@overflow(wrap)
+pub fn meta_owner(m: u32) -> u32 { (m >> 4) & 0xFFFF }
+
+@overflow(wrap)
+pub fn meta_life(m: u32) -> u32 { (m >> 20) & 0xFF }
+
+@overflow(wrap)
+pub fn meta_flags(m: u32) -> u32 { (m >> 28) & 0xF }
+
+@overflow(wrap)
+pub fn set_meta_life(m: u32, life: u32) -> u32 {
+    (m & 0xF00F_FFFF) | ((life & 0xFF) << 20)
+}
+
+pub fn set_meta_kind(m: u32, kind: u32) -> u32 {
+    (m & 0xFFFF_FFF0) | (kind & 0xF)
+}
+
+pub fn push_audio_event(mut state: [f32], kind: f32, pitch_scale: f32, vol: f32, obj_kind: f32) {
+    let wr: u64 = state[ST_EV_WRITE].to_u64()
+    let slot: u64 = wr & (EV_RING_CAP - 1)
+    let base: u64 = ST_EV_BASE + slot * 4
+    state[base] = kind
+    state[base + 1] = pitch_scale
+    state[base + 2] = vol
+    state[base + 3] = obj_kind
+    state[ST_EV_WRITE] = (wr + 1).to_f32()
+}

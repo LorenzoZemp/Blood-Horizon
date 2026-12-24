@@ -1,0 +1,514 @@
+namespace blood_horizon
+
+@overflow(wrap)
+priv fn au_rand(mut audio_state: [f32]) -> f32 {
+    let s: u32 = std.f32.to_bits(audio_state[AU_RNG])
+    let n: u32 = rng_next(s)
+    audio_state[AU_RNG] = std.f32.from_bits(n)
+    (n >> 8).to_f32() * 0.00000011920929 - 1.0
+}
+
+priv fn midi_to_hz(note: u32) -> f32 {
+    // Tiny lookup around E1..E6 via octave doubling (zero pow/exp bloat)
+    let base: u32 = note % 12
+    let oct: u32 = note / 12
+    let f: f32 = match base {
+        0 => 16.3516,
+        1 => 17.3239,
+        2 => 18.3540,
+        3 => 19.4454,
+        4 => 20.6017,
+        5 => 21.8268,
+        6 => 23.1247,
+        7 => 24.4997,
+        8 => 25.9565,
+        9 => 27.5000,
+        10 => 29.1352,
+        _ => 30.8677,
+    }
+    let o: u32 = 0
+    while o < oct {
+        f = f * 2.0
+        o += 1
+    }
+    f
+}
+
+priv fn trigger_voice(mut audio_state: [f32], kind: f32, freq: f32, freq_end: f32, vol: f32, decay: f32, p1: f32) {
+    // Find quietest voice slot
+    let best: u64 = 0
+    let best_env: f32 = 999.0
+    let i: u64 = 0
+    while i < AU_VOICE_COUNT {
+        let base: u64 = AU_VOICE_BASE + i * AU_VOICE_STRIDE
+        let env: f32 = audio_state[base + 4]
+        if env < best_env {
+            best_env = env
+            best = i
+        }
+        i += 1
+    }
+    let b: u64 = AU_VOICE_BASE + best * AU_VOICE_STRIDE
+    audio_state[b] = kind
+    audio_state[b + 1] = 0.0
+    audio_state[b + 2] = freq
+    audio_state[b + 3] = freq_end
+    audio_state[b + 4] = vol
+    audio_state[b + 5] = decay
+    audio_state[b + 6] = p1
+    audio_state[b + 7] = 0.0
+}
+
+priv fn consume_events(mut state: [f32], mut audio_state: [f32]) {
+    let wr: u64 = state[ST_EV_WRITE].to_u64()
+    let rd: u64 = audio_state[AU_EV_READ].to_u64()
+    if wr > rd + EV_RING_CAP {
+        rd = wr - EV_RING_CAP
+    }
+    while rd < wr {
+        let slot: u64 = rd & (EV_RING_CAP - 1)
+        let eb: u64 = ST_EV_BASE + slot * 4
+        let kind: f32 = state[eb]
+        let pscale: f32 = state[eb + 1]
+        let vol: f32 = state[eb + 2]
+        let obj_kind: u32 = state[eb + 3].to_u32()
+
+        if kind == EV_SWALLOW {
+            // Wet crunch (voice kind 1.0)
+            let cf: f32 = 280.0 * pscale + 80.0
+            trigger_voice(mut audio_state, 1.0, cf, 48.0, clamp_f32(vol * 0.48, 0.14, 0.55), 0.99945, pscale)
+            // Size-pitched scream (voice kind 2.0) for living things / vehicles / buildings
+            if obj_kind <= 8 {
+                let sf: f32 = match obj_kind {
+                    0 => 1220.0 + pscale * 260.0, // pigeon chirp-scream
+                    1 => 520.0 + pscale * 160.0,  // pedestrian scream
+                    2 => 360.0,
+                    3 => 280.0,
+                    4 => 240.0 + pscale * 40.0,   // car horn-screech
+                    5 => 165.0,                   // bus groan
+                    6 => 125.0,                   // house crack
+                    7 => 92.0,                    // midrise collapse
+                    _ => 64.0,                    // skyscraper roar
+                }
+                let dec: f32 = if obj_kind >= 6 { 0.99982 } else if obj_kind == 1 { 0.99974 } else { 0.99962 }
+                trigger_voice(mut audio_state, 2.0, sf, sf * 0.46, clamp_f32(vol * 0.34, 0.10, 0.42), dec, obj_kind.to_f32())
+            }
+        } else if kind == EV_TIER_UP {
+            // Power chord blast + riser
+            trigger_voice(mut audio_state, 1.0, 220.0, 42.0, 0.55, 0.99975, 0.8)
+            trigger_voice(mut audio_state, 2.0, 330.0, 110.0, 0.38, 0.99984, 5.0)
+        } else if kind == EV_PLANET {
+            // Colossal tectonic planetary swallow roar
+            trigger_voice(mut audio_state, 1.0, 160.0, 24.0, 0.72, 0.99990, 0.5)
+            trigger_voice(mut audio_state, 2.0, 74.0, 28.0, 0.58, 0.99992, 8.0)
+        } else if kind == EV_SPEW_BURP {
+            // Bubbly comical regurgitation
+            trigger_voice(mut audio_state, 3.0, 180.0 + pscale * 120.0, 62.0, 0.32, 0.99955, pscale)
+        } else if kind == EV_SPEW_THUD {
+            trigger_voice(mut audio_state, 1.0, 120.0 + pscale * 60.0, 38.0, 0.22, 0.99935, 1.0)
+        }
+        rd += 1
+    }
+    audio_state[AU_EV_READ] = rd.to_f32()
+}
+
+pub fn init_audio(mut audio_state: [f32], seed: u32) {
+    let i: u64 = 0
+    while i < audio_state.len() {
+        audio_state[i] = 0.0
+        i += 1
+    }
+    audio_state[AU_BPM] = 102.0
+    audio_state[AU_RNG] = std.f32.from_bits(if seed == 0 { 0xCAFE_BABE } else { seed })
+}
+
+pub fn render_audio(mut state: [f32], mut audio_state: [f32], mut out_pcm: [f32]) -> u32 {
+    let n: u64 = out_pcm.len()
+    if state[ST_MUTED] > 0.5 {
+        let i: u64 = 0
+        while i < n {
+            out_pcm[i] = 0.0
+            i += 1
+        }
+        return n.to_u32()
+    }
+
+    consume_events(mut state, mut audio_state)
+
+    let phase: u32 = state[ST_PHASE].to_u32()
+    let chaos: f32 = clamp_f32(state[ST_CHAOS], 0.0, 1.0)
+    if phase == PHASE_TITLE {
+        chaos = 0.0
+    } else if phase == PHASE_SPEW {
+        chaos = 0.28
+    }
+
+    let radius: f32 = state[ST_RADIUS]
+    let target_bpm: f32 = 102.0 + chaos * 96.0
+    let bpm: f32 = lerp_f32(audio_state[AU_BPM], target_bpm, 0.05)
+    audio_state[AU_BPM] = bpm
+
+    let sr: f32 = 44100.0
+    let inv_sr: f32 = 1.0 / sr
+    // 16th note duration in seconds
+    let step_inc: f32 = (bpm / 60.0) * 4.0 * inv_sr
+
+    // Drone frequency deepens from ~100 Hz -> 29 Hz as hole grows
+    let drone_hz: f32 = clamp_f32(100.0 / (1.0 + radius * 0.048), 29.0, 100.0)
+    let drone_amp: f32 = if phase == PHASE_TITLE { 0.04 } else { 0.06 + chaos * 0.14 }
+
+    // Crossfade weights for musical evolution: peaceful chimes -> tension -> thrash metal
+    let w_chime: f32 = clamp_f32(1.0 - chaos * 1.65, 0.0, 1.0)
+    let w_metal: f32 = smoothstep_f32(0.32, 0.80, chaos)
+    let w_lead: f32 = smoothstep_f32(0.68, 0.96, chaos)
+    let w_bass: f32 = 0.18 + chaos * 0.16
+
+    let seq_phase: f32 = audio_state[AU_SEQ_PHASE]
+    let step: u32 = audio_state[AU_STEP].to_u32()
+    let bar: u32 = audio_state[AU_BAR].to_u32()
+
+    let drone_p1: f32 = audio_state[AU_DRONE_P1]
+    let drone_p2: f32 = audio_state[AU_DRONE_P2]
+    let drone_lp: f32 = audio_state[AU_DRONE_LP]
+    let gtr_p1: f32 = audio_state[AU_GTR_P1]
+    let gtr_p2: f32 = audio_state[AU_GTR_P2]
+    let gtr_p3: f32 = audio_state[AU_GTR_P3]
+    let gtr_env: f32 = audio_state[AU_GTR_ENV]
+    let gtr_lp: f32 = audio_state[AU_GTR_LP]
+    let gtr_freq: f32 = audio_state[AU_GTR_FREQ]
+    let cab_lp: f32 = audio_state[AU_CAB_LP]
+    let lead_p: f32 = audio_state[AU_LEAD_P]
+    let lead_env: f32 = audio_state[AU_LEAD_ENV]
+    let lead_freq: f32 = audio_state[AU_LEAD_FREQ]
+    let chime_p1: f32 = audio_state[AU_CHIME_P1]
+    let chime_p2: f32 = audio_state[AU_CHIME_P2]
+    let chime_env: f32 = audio_state[AU_CHIME_ENV]
+    let chime_freq: f32 = audio_state[AU_CHIME_FREQ]
+    let chime_lp: f32 = audio_state[AU_CHIME_LP]
+    let bass_p: f32 = audio_state[AU_BASS_P]
+    let bass_env: f32 = audio_state[AU_BASS_ENV]
+    let bass_freq: f32 = audio_state[AU_BASS_FREQ]
+    let kick_p: f32 = audio_state[AU_KICK_P]
+    let kick_env: f32 = audio_state[AU_KICK_ENV]
+    let kick_freq: f32 = audio_state[AU_KICK_FREQ]
+    let snare_env: f32 = audio_state[AU_SNARE_ENV]
+    let snare_bp: f32 = audio_state[AU_SNARE_BP]
+    let hat_env: f32 = audio_state[AU_HAT_ENV]
+    let crash_env: f32 = audio_state[AU_CRASH_ENV]
+    let dc_x: f32 = audio_state[AU_DC_X]
+    let dc_y: f32 = audio_state[AU_DC_Y]
+
+    let i: u64 = 0
+    while i < n {
+        seq_phase += step_inc
+        if seq_phase >= 1.0 {
+            seq_phase -= 1.0
+            let s16: u32 = step & 15
+
+            // 1) Peaceful sunlit chime melody (C major pentatonic)
+            if w_chime > 0.02 {
+                let chime_note: u32 = match s16 {
+                    0 => 72, // C5
+                    2 => 76, // E5
+                    4 => 79, // G5
+                    6 => 76, // E5
+                    8 => 81, // A5
+                    10 => 79, // G5
+                    12 => 74, // D5
+                    14 => 76, // E5
+                    _ => 0,
+                }
+                if chime_note > 0 {
+                    let transpose: u32 = if (bar & 1) == 1 { 5 } else { 0 }
+                    chime_freq = midi_to_hz(chime_note + transpose)
+                    chime_env = 0.24 * w_chime
+                }
+            }
+
+            // 2) Bassline morphs from warm C/G/A/F -> relentless E-Phrygian pedal
+            let bass_note: u32 = if chaos < 0.45 {
+                match (bar & 3) {
+                    0 => 48, // C3
+                    1 => 45, // A2
+                    2 => 41, // F2
+                    _ => 43, // G2
+                }
+            } else {
+                match (s16) {
+                    3 => 41, // F2
+                    7 => 43, // G2
+                    11 => 46, // Bb2
+                    14 => 45, // A2
+                    15 => 41, // F2
+                    _ => 40, // E2
+                }
+            }
+            if chaos > 0.45 || (s16 & 3) == 0 {
+                bass_freq = midi_to_hz(bass_note)
+                bass_env = 0.34
+            }
+
+            // 3) Distorted Thrash Rhythm Guitar (galloping palm-muted E-Phrygian power chords)
+            if w_metal > 0.02 {
+                let hit: bool = match s16 {
+                    0 => true,
+                    2 => true,
+                    3 => true,
+                    4 => true,
+                    6 => true,
+                    7 => true,
+                    8 => true,
+                    10 => true,
+                    11 => true,
+                    12 => true,
+                    14 => true,
+                    15 => true,
+                    _ => chaos > 0.78,
+                }
+                if hit {
+                    let riff: u32 = if (bar & 3) == 3 {
+                        match s16 {
+                            0 => 47, 1 => 47, 2 => 46, 3 => 46,
+                            4 => 45, 5 => 45, 6 => 43, 7 => 43,
+                            8 => 41, 9 => 41, 10 => 40, _ => 40,
+                        }
+                    } else {
+                        match s16 {
+                            3 => 41,  // F2
+                            7 => 43,  // G2
+                            11 => 46, // Bb2
+                            14 => 41, // F2
+                            _ => 40,  // E2
+                        }
+                    }
+                    gtr_freq = midi_to_hz(riff)
+                    gtr_env = 0.85 * w_metal
+                }
+            }
+
+            // 4) Shred Lead Guitar arpeggios when chaos > 0.68
+            if w_lead > 0.02 {
+                let lnote: u32 = match s16 {
+                    0 => 76, 1 => 79, 2 => 82, 3 => 84,
+                    4 => 83, 5 => 79, 6 => 76, 7 => 74,
+                    8 => 76, 9 => 80, 10 => 83, 11 => 88,
+                    12 => 87, 13 => 84, 14 => 81, _ => 79,
+                }
+                let oct_up: u32 = if (bar & 1) == 1 { 0 } else { 0 }
+                lead_freq = midi_to_hz(lnote + oct_up)
+                lead_env = 0.36 * w_lead
+            }
+
+            // 5) Drums: cozy pulse -> full double-kick thrash blast
+            let kick_hit: bool = if chaos < 0.35 {
+                s16 == 0 || s16 == 8
+            } else if chaos < 0.68 {
+                s16 == 0 || s16 == 4 || s16 == 8 || s16 == 10 || s16 == 12
+            } else {
+                // Double-kick thrash!
+                true
+            }
+            if kick_hit && (chaos > 0.12 || phase == PHASE_PLAY) {
+                kick_env = 0.25 + chaos * 0.60
+                kick_freq = 165.0
+                kick_p = 0.0
+            }
+            let snare_hit: bool = if chaos < 0.50 {
+                s16 == 4 || s16 == 12
+            } else {
+                s16 == 2 || s16 == 6 || s16 == 10 || s16 == 14
+            }
+            if snare_hit && chaos > 0.22 {
+                snare_env = 0.28 + chaos * 0.42
+            }
+            if (s16 & 1) == 0 && chaos > 0.15 {
+                hat_env = 0.10 + chaos * 0.14
+            }
+            if s16 == 0 && chaos > 0.55 {
+                crash_env = 0.24 * w_metal
+            }
+
+            step += 1
+            if (step & 15) == 0 {
+                bar += 1
+            }
+        }
+
+        let noise: f32 = au_rand(mut audio_state)
+
+        // Gravitational sub-bass drone
+        drone_p1 += drone_hz * inv_sr
+        if drone_p1 >= 1.0 { drone_p1 -= 1.0 }
+        drone_p2 += (drone_hz * 1.012) * inv_sr
+        if drone_p2 >= 1.0 { drone_p2 -= 1.0 }
+        let d_raw: f32 = sin_f32(drone_p1 * TAU) * 0.65 + (drone_p2 * 2.0 - 1.0) * 0.35
+        drone_lp = drone_lp + (d_raw - drone_lp) * (0.04 + chaos * 0.06)
+        let s_drone: f32 = drone_lp * drone_amp
+
+        // Peaceful chime / marimba
+        let s_chime: f32 = 0.0
+        if chime_env > 0.001 {
+            chime_p1 += chime_freq * inv_sr
+            if chime_p1 >= 1.0 { chime_p1 -= 1.0 }
+            chime_p2 += chime_freq * 2.0 * inv_sr
+            if chime_p2 >= 1.0 { chime_p2 -= 1.0 }
+            let raw_c: f32 = sin_f32(chime_p1 * TAU) * 0.72 + sin_f32(chime_p2 * TAU) * 0.28
+            chime_lp = chime_lp + (raw_c - chime_lp) * 0.22
+            s_chime = chime_lp * chime_env
+            chime_env *= 0.99972
+        }
+
+        // Warm/picked bass
+        let s_bass: f32 = 0.0
+        if bass_env > 0.001 {
+            bass_p += bass_freq * inv_sr
+            if bass_p >= 1.0 { bass_p -= 1.0 }
+            let b_raw: f32 = if chaos < 0.45 {
+                sin_f32(bass_p * TAU)
+            } else {
+                tanh_fast((bass_p * 2.0 - 1.0) * (1.5 + chaos * 2.5))
+            }
+            s_bass = b_raw * bass_env * w_bass
+            bass_env *= if chaos > 0.5 { 0.99945 } else { 0.99978 }
+        }
+
+        // Distorted palm-muted power chord thrash guitar
+        let s_gtr: f32 = 0.0
+        if gtr_env > 0.001 && gtr_freq > 10.0 {
+            gtr_p1 += gtr_freq * inv_sr
+            if gtr_p1 >= 1.0 { gtr_p1 -= 1.0 }
+            gtr_p2 += (gtr_freq * 1.498) * inv_sr // fifth
+            if gtr_p2 >= 1.0 { gtr_p2 -= 1.0 }
+            gtr_p3 += (gtr_freq * 2.008) * inv_sr // octave slightly detuned
+            if gtr_p3 >= 1.0 { gtr_p3 -= 1.0 }
+            let g_raw: f32 = (gtr_p1 * 2.0 - 1.0) * 0.48
+                + (gtr_p2 * 2.0 - 1.0) * 0.34
+                + (gtr_p3 * 2.0 - 1.0) * 0.26
+            let drive: f32 = g_raw * (4.5 + chaos * 7.5)
+            let dist: f32 = tanh_fast(drive + 0.14)
+            gtr_lp = gtr_lp + (dist - gtr_lp) * 0.24
+            cab_lp = cab_lp + (gtr_lp - cab_lp) * 0.42
+            s_gtr = cab_lp * gtr_env * 0.34
+            gtr_env *= if chaos > 0.85 { 0.99948 } else { 0.99918 }
+        }
+
+        // Screaming shred lead guitar
+        let s_lead: f32 = 0.0
+        if lead_env > 0.001 && lead_freq > 20.0 {
+            lead_p += lead_freq * inv_sr
+            if lead_p >= 1.0 { lead_p -= 1.0 }
+            let lr: f32 = (lead_p * 2.0 - 1.0)
+            s_lead = tanh_fast(lr * 5.2) * lead_env * 0.14
+            lead_env *= 0.99932
+        }
+
+        // Drums
+        let s_kick: f32 = 0.0
+        if kick_env > 0.001 {
+            kick_p += kick_freq * inv_sr
+            if kick_p >= 1.0 { kick_p -= 1.0 }
+            s_kick = sin_f32(kick_p * TAU) * kick_env * 0.56
+            kick_freq = 40.0 + (kick_freq - 40.0) * 0.9980
+            kick_env *= 0.99925
+        }
+        let s_snare: f32 = 0.0
+        if snare_env > 0.001 {
+            snare_bp = snare_bp + (noise - snare_bp) * 0.38
+            let sn: f32 = (noise - snare_bp) * 0.85 + sin_f32(seq_phase * 90.0) * 0.25
+            s_snare = sn * snare_env * 0.34
+            snare_env *= 0.99885
+        }
+        let s_hat: f32 = 0.0
+        if hat_env > 0.001 {
+            s_hat = (noise - snare_bp) * hat_env * 0.14
+            hat_env *= 0.9978
+        }
+        let s_crash: f32 = 0.0
+        if crash_env > 0.001 {
+            s_crash = noise * crash_env * 0.18
+            crash_env *= 0.99968
+        }
+
+        // 16-voice SFX pool (wet crunches, size-pitched formant screams, spew gurgles)
+        let s_sfx: f32 = 0.0
+        let vi: u64 = 0
+        while vi < AU_VOICE_COUNT {
+            let vb: u64 = AU_VOICE_BASE + vi * AU_VOICE_STRIDE
+            let venv: f32 = audio_state[vb + 4]
+            if venv > 0.002 {
+                let vkind: f32 = audio_state[vb]
+                let vphase: f32 = audio_state[vb + 1]
+                let vfreq: f32 = audio_state[vb + 2]
+                let vfend: f32 = audio_state[vb + 3]
+                let vdec: f32 = audio_state[vb + 5]
+                let vp1: f32 = audio_state[vb + 6]
+                vphase += vfreq * inv_sr
+                if vphase >= 1.0 { vphase -= 1.0 }
+                let sig: f32 = 0.0
+                if vkind == 1.0 {
+                    // Wet crunch: squelchy drop + crackling noise burst
+                    sig = sin_f32(vphase * TAU) * 0.55 + noise * 0.65 * (0.4 + 0.6 * venv)
+                } else if vkind == 2.0 {
+                    // Formant scream with frantic vibrato
+                    let vib: f32 = 1.0 + sin_f32(vphase * 28.0 + vp1) * 0.09
+                    let saw: f32 = (vphase * 2.0 - 1.0)
+                    let f1: f32 = sin_f32(vphase * TAU * (2.0 + sin_f32(vphase * 6.0) * 0.5))
+                    sig = tanh_fast((saw * 0.6 + f1 * 0.55) * 2.2 * vib) * 0.72
+                } else {
+                    // Bubbly spew gurgle
+                    let w: f32 = sin_f32(vphase * TAU)
+                    let mod_w: f32 = sin_f32(vphase * 14.0)
+                    sig = w * (0.5 + 0.5 * mod_w) * 0.85
+                }
+                s_sfx += sig * venv
+                audio_state[vb + 1] = vphase
+                audio_state[vb + 2] = lerp_f32(vfreq, vfend, 0.00055)
+                audio_state[vb + 4] = venv * vdec
+            }
+            vi += 1
+        }
+
+        let mix: f32 = s_drone + s_chime + s_bass + s_gtr + s_lead + s_kick + s_snare + s_hat + s_crash + s_sfx
+        // DC block + soft limiter
+        let dc_out: f32 = mix - dc_x + 0.995 * dc_y
+        dc_x = mix
+        dc_y = dc_out
+        out_pcm[i] = tanh_fast(dc_out * 1.15) * 0.88
+        i += 1
+    }
+
+    audio_state[AU_SEQ_PHASE] = seq_phase
+    audio_state[AU_STEP] = step.to_f32()
+    audio_state[AU_BAR] = bar.to_f32()
+    audio_state[AU_DRONE_P1] = drone_p1
+    audio_state[AU_DRONE_P2] = drone_p2
+    audio_state[AU_DRONE_LP] = drone_lp
+    audio_state[AU_GTR_P1] = gtr_p1
+    audio_state[AU_GTR_P2] = gtr_p2
+    audio_state[AU_GTR_P3] = gtr_p3
+    audio_state[AU_GTR_ENV] = gtr_env
+    audio_state[AU_GTR_LP] = gtr_lp
+    audio_state[AU_GTR_FREQ] = gtr_freq
+    audio_state[AU_CAB_LP] = cab_lp
+    audio_state[AU_LEAD_P] = lead_p
+    audio_state[AU_LEAD_ENV] = lead_env
+    audio_state[AU_LEAD_FREQ] = lead_freq
+    audio_state[AU_CHIME_P1] = chime_p1
+    audio_state[AU_CHIME_P2] = chime_p2
+    audio_state[AU_CHIME_ENV] = chime_env
+    audio_state[AU_CHIME_FREQ] = chime_freq
+    audio_state[AU_CHIME_LP] = chime_lp
+    audio_state[AU_BASS_P] = bass_p
+    audio_state[AU_BASS_ENV] = bass_env
+    audio_state[AU_BASS_FREQ] = bass_freq
+    audio_state[AU_KICK_P] = kick_p
+    audio_state[AU_KICK_ENV] = kick_env
+    audio_state[AU_KICK_FREQ] = kick_freq
+    audio_state[AU_SNARE_ENV] = snare_env
+    audio_state[AU_SNARE_BP] = snare_bp
+    audio_state[AU_HAT_ENV] = hat_env
+    audio_state[AU_CRASH_ENV] = crash_env
+    audio_state[AU_DC_X] = dc_x
+    audio_state[AU_DC_Y] = dc_y
+    n.to_u32()
+}
