@@ -396,6 +396,47 @@ pub fn build_world(
                     lot += 1
                 }
                 pr_cur = add_prop(mut props, pr_cur, bcx, bcz, 1.15, 3.8, PRK_TREE, pack_rgba(104, 186, 98), (bx_i + bz_i).to_f32())
+                // Cozy suburban lawn set-dressing: yard trees, patio umbrellas & benches so lawns feel handcrafted!
+                pr_cur = add_prop(mut props, pr_cur, bcx - 12.2, bcz - 0.5, 0.95, 3.2, PRK_TREE, pack_rgba(98, 178, 92), (bx_i * 3 + bz_i).to_f32())
+                pr_cur = add_prop(mut props, pr_cur, bcx + 12.2, bcz + 0.5, 0.92, 3.0, PRK_TREE, pack_rgba(112, 192, 98), (bx_i + bz_i * 5).to_f32())
+                pr_cur = add_prop(mut props, pr_cur, bcx, bcz + 11.8, 0.82, 1.0, PRK_BENCH, pack_rgba(182, 124, 68), 0.0)
+                if ((bx_i + bz_i) & 1) == 0 {
+                    pr_cur = add_prop(mut props, pr_cur, bcx, bcz - 11.8, 1.25, 2.3, PRK_CAFE, palette_shirt(bx_i * 5 + bz_i), 0.0)
+                } else {
+                    pr_cur = add_prop(mut props, pr_cur, bcx, bcz - 11.8, 0.45, 3.4, PRK_LAMP, pack_rgba(255, 240, 172), 0.0)
+                }
+                // Fill the double-length park-bordering boulevards (bz_i == 7 or bx_i == 7) so ZERO empty green lawns exist!
+                if bz_i == 7 {
+                    let side_s: f32 = -1.0
+                    while side_s <= 1.0 {
+                        let pz_e: f32 = bcz + side_s * 23.5
+                        let w1: u32 = palette_wall(bx_i * 13 + (side_s + 2.0).to_u32() * 5)
+                        let w2: u32 = palette_wall(bx_i * 17 + (side_s + 2.0).to_u32() * 7 + 1)
+                        add_bldg(mut bldgs, bl_cur, bcx - 6.5, 0.0, pz_e, 9.2, 5.4 + state_rand(mut state) * 2.0, 9.2, BK_HOUSE, w1, pack_rgba(186, 92, 74), bx_i * 23 + 11)
+                        bl_cur += 1
+                        add_bldg(mut bldgs, bl_cur, bcx + 6.5, 0.0, pz_e, 9.4, 6.2 + state_rand(mut state) * 2.0, 9.2, BK_SHOP, w2, pack_rgba(88, 168, 212), bx_i * 29 + 19)
+                        bl_cur += 1
+                        pr_cur = add_prop(mut props, pr_cur, bcx, pz_e - side_s * 7.8, 1.05, 3.4, PRK_TREE, pack_rgba(104, 186, 98), pz_e)
+                        pr_cur = add_prop(mut props, pr_cur, bcx - 5.2, pz_e + side_s * 7.6, 1.15, 2.2, PRK_CAFE, palette_shirt(bx_i + 3), 0.0)
+                        pr_cur = add_prop(mut props, pr_cur, bcx + 5.2, pz_e + side_s * 7.6, 0.85, 1.0, PRK_BENCH, pack_rgba(182, 124, 68), 0.0)
+                        side_s += 2.0
+                    }
+                } else if bx_i == 7 {
+                    let side_s: f32 = -1.0
+                    while side_s <= 1.0 {
+                        let px_e: f32 = bcx + side_s * 23.5
+                        let w1: u32 = palette_wall(bz_i * 13 + (side_s + 2.0).to_u32() * 5)
+                        let w2: u32 = palette_wall(bz_i * 17 + (side_s + 2.0).to_u32() * 7 + 1)
+                        add_bldg(mut bldgs, bl_cur, px_e, 0.0, bcz - 6.5, 9.2, 5.4 + state_rand(mut state) * 2.0, 9.2, BK_HOUSE, w1, pack_rgba(96, 116, 138), bz_i * 23 + 13)
+                        bl_cur += 1
+                        add_bldg(mut bldgs, bl_cur, px_e, 0.0, bcz + 6.5, 9.4, 6.2 + state_rand(mut state) * 2.0, 9.2, BK_SHOP, w2, pack_rgba(224, 76, 68), bz_i * 29 + 21)
+                        bl_cur += 1
+                        pr_cur = add_prop(mut props, pr_cur, px_e - side_s * 7.8, bcz, 1.05, 3.4, PRK_TREE, pack_rgba(104, 186, 98), px_e)
+                        pr_cur = add_prop(mut props, pr_cur, px_e + side_s * 7.6, bcz - 5.2, 1.15, 2.2, PRK_CAFE, palette_shirt(bz_i + 4), 0.0)
+                        pr_cur = add_prop(mut props, pr_cur, px_e + side_s * 7.6, bcz + 5.2, 0.85, 1.0, PRK_BENCH, pack_rgba(182, 124, 68), HALF_PI)
+                        side_s += 2.0
+                    }
+                }
             } else if ring_dist < 130.0 {
                 // Suburb outer ring: 3 lots per block + yard tree & lamp
                 let lot: u32 = 0
@@ -420,6 +461,8 @@ pub fn build_world(
                 }
                 pr_cur = add_prop(mut props, pr_cur, bcx - 7.8, bcz + 5.6, 1.10, 3.6, PRK_TREE, pack_rgba(104, 186, 98), bx_i.to_f32())
                 pr_cur = add_prop(mut props, pr_cur, bcx + 7.8, bcz + 5.6, 0.45, 3.6, PRK_LAMP, pack_rgba(255, 240, 172), 0.0)
+                pr_cur = add_prop(mut props, pr_cur, bcx - 11.5, bcz - 11.0, 0.96, 3.2, PRK_TREE, pack_rgba(98, 178, 92), bz_i.to_f32())
+                pr_cur = add_prop(mut props, pr_cur, bcx + 11.5, bcz + 11.2, 1.20, 2.2, PRK_CAFE, palette_shirt(bx_i + bz_i * 3), 0.0)
             } else if ring_dist < 180.0 {
                 // Mid-rise apartments (14-28m)
                 let lot: u32 = 0

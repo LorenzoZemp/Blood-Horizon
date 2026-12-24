@@ -1,28 +1,255 @@
 namespace blood_horizon
 
-/// Smooth anti-aliased rounded capsule stroke for clean geometric editorial typography!
-priv fn draw_aa_stroke(
-    mut fb: [u32],
-    x0: f32,
-    y0: f32,
-    x1: f32,
-    y1: f32,
-    rad: f32,
-    col: u32,
-    alpha: f32,
-) {
-    let w_i: i32 = FB_W.to_i32()
-    let h_i: i32 = FB_H.to_i32()
+/// Exact Euclidean distance from point (px, py) to segment (x0, y0)-(x1, y1).
+priv fn seg_sdf(px: f32, py: f32, x0: f32, y0: f32, x1: f32, y1: f32) -> f32 {
     let dx: f32 = x1 - x0
     let dy: f32 = y1 - y0
     let len2: f32 = dx * dx + dy * dy + 0.00001
-    let pad: f32 = rad + 1.2
-    let bx0: i32 = clamp_f32(min_f32(x0, x1) - pad, 0.0, (w_i - 1).to_f32()).to_i32()
-    let bx1: i32 = clamp_f32(max_f32(x0, x1) + pad, 0.0, (w_i - 1).to_f32()).to_i32()
-    let by0: i32 = clamp_f32(min_f32(y0, y1) - pad, 0.0, (h_i - 1).to_f32()).to_i32()
-    let by1: i32 = clamp_f32(max_f32(y0, y1) + pad, 0.0, (h_i - 1).to_f32()).to_i32()
-    let rad_aa: f32 = rad + 0.75
-    let r_aa2: f32 = rad_aa * rad_aa
+    let t: f32 = clamp_f32(((px - x0) * dx + (py - y0) * dy) / len2, 0.0, 1.0)
+    let rx: f32 = px - (x0 + dx * t)
+    let ry: f32 = py - (y0 + dy * t)
+    sqrt_f32(rx * rx + ry * ry)
+}
+
+/// Exact distance from (px, py) to a full rounded stadium (capsule outline) inside box (x0..x1, y0..y1).
+priv fn stadium_sdf(px: f32, py: f32, x0: f32, y0: f32, x1: f32, y1: f32) -> f32 {
+    let cx: f32 = (x0 + x1) * 0.5
+    let cy: f32 = (y0 + y1) * 0.5
+    let rx: f32 = max_f32(0.5, (x1 - x0) * 0.5)
+    let ry: f32 = max_f32(0.5, (y1 - y0) * 0.5)
+    let straight: f32 = max_f32(0.0, ry - rx)
+    let qy: f32 = clamp_f32(py, cy - straight, cy + straight)
+    let d: f32 = sqrt_f32((px - cx) * (px - cx) + (py - qy) * (py - qy))
+    abs_f32(d - rx)
+}
+
+/// Exact distance from (px, py) to a circular arc centered at (cx, cy) with radius r, spanning angles [a0, a1] (a0 < a1).
+priv fn arc_sdf(px: f32, py: f32, cx: f32, cy: f32, r: f32, a0: f32, a1: f32) -> f32 {
+    let dx: f32 = px - cx
+    let dy: f32 = py - cy
+    let a: f32 = atan2_f32(dy, dx)
+    // Shift `a` into range nearest to [a0, a1]
+    let mid: f32 = (a0 + a1) * 0.5
+    let diff: f32 = a - mid
+    while diff > PI { a -= TAU; diff -= TAU }
+    while diff < -PI { a += TAU; diff += TAU }
+    if a >= a0 && a <= a1 {
+        abs_f32(sqrt_f32(dx * dx + dy * dy) - r)
+    } else {
+        let ca: f32 = clamp_f32(a, a0, a1)
+        let ex: f32 = cx + cos_f32(ca) * r
+        let ey: f32 = cy + sin_f32(ca) * r
+        sqrt_f32((px - ex) * (px - ex) + (py - ey) * (py - ey))
+    }
+}
+
+/// Unified analytical SDF for a single geometric rounded sans-serif glyph (ZERO joint lumps, true circular arcs!).
+priv fn glyph_sdf(c: u8, px: f32, py: f32, x0: f32, y0: f32, w: f32, h: f32) -> f32 {
+    let xm: f32 = x0 + w * 0.5
+    let x1: f32 = x0 + w
+    let ym: f32 = y0 + h * 0.5
+    let y1: f32 = y0 + h
+    let r: f32 = w * 0.5
+    let r_top: f32 = h * 0.25
+    let r_bot: f32 = h * 0.25
+
+    if c == 65 { // A
+        let d: f32 = seg_sdf(px, py, x0, y1, xm, y0)
+        d = min_f32(d, seg_sdf(px, py, xm, y0, x1, y1))
+        min_f32(d, seg_sdf(px, py, x0 + w * 0.17, y0 + h * 0.67, x1 - w * 0.17, y0 + h * 0.67))
+    } else if c == 66 { // B
+        let cx_t: f32 = x1 - r_top * 0.96
+        let cx_b: f32 = x1 - r_bot * 1.02
+        let d: f32 = seg_sdf(px, py, x0, y0, x0, y1)
+        d = min_f32(d, seg_sdf(px, py, x0, y0, cx_t, y0))
+        d = min_f32(d, seg_sdf(px, py, x0, ym, cx_b, ym))
+        d = min_f32(d, seg_sdf(px, py, x0, y1, cx_b, y1))
+        d = min_f32(d, arc_sdf(px, py, cx_t, y0 + r_top, r_top, -HALF_PI, HALF_PI))
+        min_f32(d, arc_sdf(px, py, cx_b, ym + r_bot, r_bot, -HALF_PI, HALF_PI))
+    } else if c == 67 { // C
+        let straight: f32 = max_f32(0.0, h * 0.5 - r)
+        let d: f32 = seg_sdf(px, py, x0, ym - straight, x0, ym + straight)
+        d = min_f32(d, arc_sdf(px, py, xm, y0 + r, r, -PI, -0.32))
+        min_f32(d, arc_sdf(px, py, xm, y1 - r, r, 0.32, PI))
+    } else if c == 68 { // D
+        let straight: f32 = max_f32(0.0, h * 0.5 - r)
+        let cx_d: f32 = max_f32(x0 + w * 0.15, x1 - r)
+        let d: f32 = seg_sdf(px, py, x0, y0, x0, y1)
+        d = min_f32(d, seg_sdf(px, py, x0, y0, cx_d, y0))
+        d = min_f32(d, seg_sdf(px, py, x0, y1, cx_d, y1))
+        d = min_f32(d, seg_sdf(px, py, x1, ym - straight, x1, ym + straight))
+        d = min_f32(d, arc_sdf(px, py, cx_d, y0 + r, r, -HALF_PI, 0.0))
+        min_f32(d, arc_sdf(px, py, cx_d, y1 - r, r, 0.0, HALF_PI))
+    } else if c == 69 { // E
+        let d: f32 = seg_sdf(px, py, x0, y0, x0, y1)
+        d = min_f32(d, seg_sdf(px, py, x0, y0, x1, y0))
+        d = min_f32(d, seg_sdf(px, py, x0, ym, x1 - w * 0.15, ym))
+        min_f32(d, seg_sdf(px, py, x0, y1, x1, y1))
+    } else if c == 70 { // F
+        let d: f32 = seg_sdf(px, py, x0, y0, x0, y1)
+        d = min_f32(d, seg_sdf(px, py, x0, y0, x1, y0))
+        min_f32(d, seg_sdf(px, py, x0, ym, x1 - w * 0.16, ym))
+    } else if c == 71 { // G
+        let straight: f32 = max_f32(0.0, h * 0.5 - r)
+        let d: f32 = seg_sdf(px, py, x0, ym - straight, x0, ym + straight)
+        d = min_f32(d, arc_sdf(px, py, xm, y0 + r, r, -PI, -0.30))
+        d = min_f32(d, arc_sdf(px, py, xm, y1 - r, r, 0.0, PI))
+        d = min_f32(d, seg_sdf(px, py, x1, y1 - r, x1, ym + h * 0.04))
+        min_f32(d, seg_sdf(px, py, xm + w * 0.04, ym + h * 0.04, x1, ym + h * 0.04))
+    } else if c == 72 { // H
+        let d: f32 = seg_sdf(px, py, x0, y0, x0, y1)
+        d = min_f32(d, seg_sdf(px, py, x1, y0, x1, y1))
+        min_f32(d, seg_sdf(px, py, x0, ym, x1, ym))
+    } else if c == 73 { // I
+        let d: f32 = seg_sdf(px, py, xm, y0, xm, y1)
+        d = min_f32(d, seg_sdf(px, py, x0 + w * 0.16, y0, x1 - w * 0.16, y0))
+        min_f32(d, seg_sdf(px, py, x0 + w * 0.16, y1, x1 - w * 0.16, y1))
+    } else if c == 74 { // J
+        let d: f32 = seg_sdf(px, py, x1, y0, x1, y1 - r)
+        min_f32(d, arc_sdf(px, py, xm, y1 - r, r, 0.0, PI - 0.18))
+    } else if c == 75 { // K
+        let d: f32 = seg_sdf(px, py, x0, y0, x0, y1)
+        d = min_f32(d, seg_sdf(px, py, x1, y0, x0 + w * 0.12, ym))
+        min_f32(d, seg_sdf(px, py, x0 + w * 0.20, ym - h * 0.04, x1, y1))
+    } else if c == 76 { // L
+        let d: f32 = seg_sdf(px, py, x0, y0, x0, y1)
+        min_f32(d, seg_sdf(px, py, x0, y1, x1, y1))
+    } else if c == 77 { // M
+        let d: f32 = seg_sdf(px, py, x0, y1, x0, y0)
+        d = min_f32(d, seg_sdf(px, py, x0, y0, xm, ym + h * 0.08))
+        d = min_f32(d, seg_sdf(px, py, xm, ym + h * 0.08, x1, y0))
+        min_f32(d, seg_sdf(px, py, x1, y0, x1, y1))
+    } else if c == 78 { // N
+        let d: f32 = seg_sdf(px, py, x0, y1, x0, y0)
+        d = min_f32(d, seg_sdf(px, py, x0, y0, x1, y1))
+        min_f32(d, seg_sdf(px, py, x1, y1, x1, y0))
+    } else if c == 79 || c == 48 { // O / 0
+        stadium_sdf(px, py, x0, y0, x1, y1)
+    } else if c == 80 { // P
+        let rp: f32 = h * 0.27
+        let cx_p: f32 = max_f32(x0 + w * 0.20, x1 - rp)
+        let d: f32 = seg_sdf(px, py, x0, y0, x0, y1)
+        d = min_f32(d, seg_sdf(px, py, x0, y0, cx_p, y0))
+        d = min_f32(d, seg_sdf(px, py, x0, y0 + rp * 2.0, cx_p, y0 + rp * 2.0))
+        min_f32(d, arc_sdf(px, py, cx_p, y0 + rp, rp, -HALF_PI, HALF_PI))
+    } else if c == 81 { // Q
+        let d: f32 = stadium_sdf(px, py, x0, y0, x1, y1)
+        min_f32(d, seg_sdf(px, py, xm + w * 0.08, y0 + h * 0.72, x1 + w * 0.06, y1 + h * 0.06))
+    } else if c == 82 { // R
+        let rp: f32 = h * 0.26
+        let cx_r: f32 = max_f32(x0 + w * 0.20, x1 - rp)
+        let d: f32 = seg_sdf(px, py, x0, y0, x0, y1)
+        d = min_f32(d, seg_sdf(px, py, x0, y0, cx_r, y0))
+        d = min_f32(d, seg_sdf(px, py, x0, y0 + rp * 2.0, cx_r, y0 + rp * 2.0))
+        d = min_f32(d, arc_sdf(px, py, cx_r, y0 + rp, rp, -HALF_PI, HALF_PI))
+        min_f32(d, seg_sdf(px, py, xm + w * 0.04, y0 + rp * 2.0, x1, y1))
+    } else if c == 83 { // S
+        let rs: f32 = h * 0.25
+        let d: f32 = arc_sdf(px, py, xm, y0 + rs, rs, HALF_PI, TAU - 0.30)
+        min_f32(d, arc_sdf(px, py, xm, y1 - rs, rs, -HALF_PI, PI - 0.30))
+    } else if c == 84 { // T
+        let d: f32 = seg_sdf(px, py, x0, y0, x1, y0)
+        min_f32(d, seg_sdf(px, py, xm, y0, xm, y1))
+    } else if c == 85 { // U
+        let d: f32 = seg_sdf(px, py, x0, y0, x0, y1 - r)
+        d = min_f32(d, seg_sdf(px, py, x1, y0, x1, y1 - r))
+        min_f32(d, arc_sdf(px, py, xm, y1 - r, r, 0.0, PI))
+    } else if c == 86 { // V
+        let d: f32 = seg_sdf(px, py, x0, y0, xm, y1)
+        min_f32(d, seg_sdf(px, py, xm, y1, x1, y0))
+    } else if c == 87 { // W
+        let q1: f32 = x0 + w * 0.25
+        let q3: f32 = x0 + w * 0.75
+        let d: f32 = seg_sdf(px, py, x0, y0, q1, y1)
+        d = min_f32(d, seg_sdf(px, py, q1, y1, xm, ym - h * 0.04))
+        d = min_f32(d, seg_sdf(px, py, xm, ym - h * 0.04, q3, y1))
+        min_f32(d, seg_sdf(px, py, q3, y1, x1, y0))
+    } else if c == 88 { // X
+        let d: f32 = seg_sdf(px, py, x0, y0, x1, y1)
+        min_f32(d, seg_sdf(px, py, x1, y0, x0, y1))
+    } else if c == 89 { // Y
+        let d: f32 = seg_sdf(px, py, x0, y0, xm, ym)
+        d = min_f32(d, seg_sdf(px, py, x1, y0, xm, ym))
+        min_f32(d, seg_sdf(px, py, xm, ym, xm, y1))
+    } else if c == 90 { // Z
+        let d: f32 = seg_sdf(px, py, x0, y0, x1, y0)
+        d = min_f32(d, seg_sdf(px, py, x1, y0, x0, y1))
+        min_f32(d, seg_sdf(px, py, x0, y1, x1, y1))
+    } else if c == 49 { // 1
+        let d: f32 = seg_sdf(px, py, x0 + w * 0.14, y0 + h * 0.22, xm + w * 0.04, y0)
+        d = min_f32(d, seg_sdf(px, py, xm + w * 0.04, y0, xm + w * 0.04, y1))
+        min_f32(d, seg_sdf(px, py, x0 + w * 0.12, y1, x1 - w * 0.04, y1))
+    } else if c == 50 { // 2
+        let r2: f32 = min_f32(r, h * 0.26)
+        let d: f32 = arc_sdf(px, py, xm, y0 + r2, r2, -PI + 0.18, 0.36)
+        let sx: f32 = xm + cos_f32(0.36) * r2
+        let sy: f32 = y0 + r2 + sin_f32(0.36) * r2
+        d = min_f32(d, seg_sdf(px, py, sx, sy, x0, y1))
+        min_f32(d, seg_sdf(px, py, x0, y1, x1, y1))
+    } else if c == 51 { // 3
+        let r3: f32 = h * 0.25
+        let d: f32 = arc_sdf(px, py, xm, y0 + r3, r3, -PI + 0.35, HALF_PI)
+        min_f32(d, arc_sdf(px, py, xm, y1 - r3, r3, -HALF_PI, PI - 0.35))
+    } else if c == 52 { // 4
+        let stem_x: f32 = x0 + w * 0.72
+        let bar_y: f32 = y0 + h * 0.65
+        let d: f32 = seg_sdf(px, py, stem_x, y1, stem_x, y0)
+        d = min_f32(d, seg_sdf(px, py, stem_x, y0, x0, bar_y))
+        min_f32(d, seg_sdf(px, py, x0, bar_y, x1, bar_y))
+    } else if c == 53 { // 5
+        let r5: f32 = h * 0.27
+        let d: f32 = seg_sdf(px, py, x1 - w * 0.04, y0, x0 + w * 0.06, y0)
+        d = min_f32(d, seg_sdf(px, py, x0 + w * 0.06, y0, x0 + w * 0.06, ym - h * 0.04))
+        d = min_f32(d, seg_sdf(px, py, x0 + w * 0.06, ym - h * 0.04, xm + w * 0.05, ym - h * 0.04))
+        min_f32(d, arc_sdf(px, py, xm, y1 - r5, r5, -HALF_PI, PI - 0.32))
+    } else if c == 54 { // 6
+        let r6: f32 = min_f32(r, h * 0.27)
+        let d: f32 = arc_sdf(px, py, xm, y1 - r6, r6, -PI, PI)
+        d = min_f32(d, seg_sdf(px, py, x0, y1 - r6, x0, y0 + r6))
+        min_f32(d, arc_sdf(px, py, xm, y0 + r6, r6, -PI, -0.35))
+    } else if c == 55 { // 7
+        let d: f32 = seg_sdf(px, py, x0, y0, x1, y0)
+        min_f32(d, seg_sdf(px, py, x1, y0, x0 + w * 0.30, y1))
+    } else if c == 56 { // 8
+        let r8: f32 = h * 0.25
+        let d: f32 = arc_sdf(px, py, xm, y0 + r8, r8, -PI, PI)
+        min_f32(d, arc_sdf(px, py, xm, y1 - r8, r8, -PI, PI))
+    } else if c == 57 { // 9
+        let r9: f32 = min_f32(r, h * 0.27)
+        let d: f32 = arc_sdf(px, py, xm, y0 + r9, r9, -PI, PI)
+        d = min_f32(d, seg_sdf(px, py, x1, y0 + r9, x1, y1 - r9))
+        min_f32(d, arc_sdf(px, py, xm, y1 - r9, r9, 0.0, PI - 0.35))
+    } else if c == 46 { // .
+        sqrt_f32((px - xm) * (px - xm) + (py - (y1 - h * 0.05)) * (py - (y1 - h * 0.05)))
+    } else if c == 58 { // :
+        let d1: f32 = sqrt_f32((px - xm) * (px - xm) + (py - (y0 + h * 0.32)) * (py - (y0 + h * 0.32)))
+        let d2: f32 = sqrt_f32((px - xm) * (px - xm) + (py - (y0 + h * 0.70)) * (py - (y0 + h * 0.70)))
+        min_f32(d1, d2)
+    } else if c == 33 { // !
+        let d1: f32 = seg_sdf(px, py, xm, y0, xm, y0 + h * 0.65)
+        let d2: f32 = sqrt_f32((px - xm) * (px - xm) + (py - (y1 - h * 0.05)) * (py - (y1 - h * 0.05)))
+        min_f32(d1, d2)
+    } else if c == 47 { // /
+        seg_sdf(px, py, x1, y0, x0, y1)
+    } else if c == 45 { // -
+        seg_sdf(px, py, x0 + w * 0.16, ym, x1 - w * 0.16, ym)
+    } else {
+        999.0
+    }
+}
+
+/// Draw one ultra-clean, single-pass anti-aliased SDF vector glyph inside box (x, y, w, h)!
+priv fn draw_vec_char(mut fb: [u32], ch: u8, x: f32, y: f32, w: f32, h: f32, thick: f32, col: u32, alpha: f32) {
+    let c: u8 = if ch >= 97 && ch <= 122 { ch - 32 } else { ch }
+    let pad: f32 = thick + 1.8
+    let w_i: i32 = FB_W.to_i32()
+    let h_i: i32 = FB_H.to_i32()
+    let bx0: i32 = clamp_f32(x - pad, 0.0, (w_i - 1).to_f32()).to_i32()
+    let bx1: i32 = clamp_f32(x + w + pad, 0.0, (w_i - 1).to_f32()).to_i32()
+    let by0: i32 = clamp_f32(y - pad, 0.0, (h_i - 1).to_f32()).to_i32()
+    let by1: i32 = clamp_f32(y + h + pad, 0.0, (h_i - 1).to_f32()).to_i32()
+    let aa_outer: f32 = thick + 0.68
+    let aa_inner: f32 = max_f32(0.0, thick - 0.52)
 
     let py: i32 = by0
     while py <= by1 {
@@ -31,14 +258,10 @@ priv fn draw_aa_stroke(
         let px: i32 = bx0
         while px <= bx1 {
             let fx: f32 = px.to_f32() + 0.5
-            let t: f32 = clamp_f32(((fx - x0) * dx + (fy - y0) * dy) / len2, 0.0, 1.0)
-            let rx: f32 = fx - (x0 + dx * t)
-            let ry: f32 = fy - (y0 + dy * t)
-            let d2: f32 = rx * rx + ry * ry
-            if d2 <= r_aa2 {
-                let d: f32 = sqrt_f32(d2)
-                let cov: f32 = clamp_f32(rad + 0.60 - d, 0.0, 1.0) * alpha
-                if cov > 0.02 {
+            let d: f32 = glyph_sdf(c, fx, fy, x, y, w, h)
+            if d < aa_outer {
+                let cov: f32 = smoothstep_f32(aa_outer, aa_inner, d) * alpha
+                if cov > 0.015 {
                     let idx: u64 = row + px.to_u64()
                     fb[idx] = lerp_rgba(fb[idx], col, cov)
                 }
@@ -49,269 +272,63 @@ priv fn draw_aa_stroke(
     }
 }
 
-/// Draw one clean geometric rounded sans-serif glyph inside box (x, y, w, h) with stroke thickness `thick`!
-priv fn draw_vec_char(mut fb: [u32], ch: u8, x: f32, y: f32, w: f32, h: f32, thick: f32, col: u32, alpha: f32) {
-    let c: u8 = if ch >= 97 && ch <= 122 { ch - 32 } else { ch }
-    let x0: f32 = x
-    let xm: f32 = x + w * 0.5
-    let x1: f32 = x + w
-    let y0: f32 = y
-    let ym: f32 = y + h * 0.5
-    let y1: f32 = y + h
-    let qy1: f32 = y + h * 0.25
-    let qy3: f32 = y + h * 0.75
-    let qx1: f32 = x + w * 0.25
-    let qx3: f32 = x + w * 0.75
-
-    if c == 65 { // A
-        draw_aa_stroke(mut fb, x0, y1, xm, y0, thick, col, alpha)
-        draw_aa_stroke(mut fb, xm, y0, x1, y1, thick, col, alpha)
-        draw_aa_stroke(mut fb, x0 + w * 0.18, y + h * 0.66, x1 - w * 0.18, y + h * 0.66, thick, col, alpha)
-    } else if c == 66 { // B
-        draw_aa_stroke(mut fb, x0, y0, x0, y1, thick, col, alpha)
-        draw_aa_stroke(mut fb, x0, y0, qx3, y0, thick, col, alpha)
-        draw_aa_stroke(mut fb, qx3, y0, x1, qy1, thick, col, alpha)
-        draw_aa_stroke(mut fb, x1, qy1, qx3, ym, thick, col, alpha)
-        draw_aa_stroke(mut fb, x0, ym, qx3, ym, thick, col, alpha)
-        draw_aa_stroke(mut fb, qx3, ym, x1, qy3, thick, col, alpha)
-        draw_aa_stroke(mut fb, x1, qy3, qx3, y1, thick, col, alpha)
-        draw_aa_stroke(mut fb, qx3, y1, x0, y1, thick, col, alpha)
-    } else if c == 67 { // C
-        draw_aa_stroke(mut fb, x1, y0 + h * 0.16, qx3, y0, thick, col, alpha)
-        draw_aa_stroke(mut fb, qx3, y0, qx1, y0, thick, col, alpha)
-        draw_aa_stroke(mut fb, qx1, y0, x0, y0 + h * 0.20, thick, col, alpha)
-        draw_aa_stroke(mut fb, x0, y0 + h * 0.20, x0, y1 - h * 0.20, thick, col, alpha)
-        draw_aa_stroke(mut fb, x0, y1 - h * 0.20, qx1, y1, thick, col, alpha)
-        draw_aa_stroke(mut fb, qx1, y1, qx3, y1, thick, col, alpha)
-        draw_aa_stroke(mut fb, qx3, y1, x1, y1 - h * 0.16, thick, col, alpha)
-    } else if c == 68 { // D
-        draw_aa_stroke(mut fb, x0, y0, x0, y1, thick, col, alpha)
-        draw_aa_stroke(mut fb, x0, y0, x0 + w * 0.58, y0, thick, col, alpha)
-        draw_aa_stroke(mut fb, x0 + w * 0.58, y0, x1, y0 + h * 0.22, thick, col, alpha)
-        draw_aa_stroke(mut fb, x1, y0 + h * 0.22, x1, y1 - h * 0.22, thick, col, alpha)
-        draw_aa_stroke(mut fb, x1, y1 - h * 0.22, x0 + w * 0.58, y1, thick, col, alpha)
-        draw_aa_stroke(mut fb, x0 + w * 0.58, y1, x0, y1, thick, col, alpha)
-    } else if c == 69 { // E
-        draw_aa_stroke(mut fb, x0, y0, x0, y1, thick, col, alpha)
-        draw_aa_stroke(mut fb, x0, y0, x1, y0, thick, col, alpha)
-        draw_aa_stroke(mut fb, x0, ym, x1 - w * 0.14, ym, thick, col, alpha)
-        draw_aa_stroke(mut fb, x0, y1, x1, y1, thick, col, alpha)
-    } else if c == 70 { // F
-        draw_aa_stroke(mut fb, x0, y0, x0, y1, thick, col, alpha)
-        draw_aa_stroke(mut fb, x0, y0, x1, y0, thick, col, alpha)
-        draw_aa_stroke(mut fb, x0, ym, x1 - w * 0.16, ym, thick, col, alpha)
-    } else if c == 71 { // G
-        draw_aa_stroke(mut fb, x1, qy1, xm, y0, thick, col, alpha)
-        draw_aa_stroke(mut fb, xm, y0, x0, qy1, thick, col, alpha)
-        draw_aa_stroke(mut fb, x0, qy1, x0, qy3, thick, col, alpha)
-        draw_aa_stroke(mut fb, x0, qy3, xm, y1, thick, col, alpha)
-        draw_aa_stroke(mut fb, xm, y1, x1, qy3, thick, col, alpha)
-        draw_aa_stroke(mut fb, x1, qy3, x1, ym, thick, col, alpha)
-        draw_aa_stroke(mut fb, xm, ym, x1, ym, thick, col, alpha)
-    } else if c == 72 { // H
-        draw_aa_stroke(mut fb, x0, y0, x0, y1, thick, col, alpha)
-        draw_aa_stroke(mut fb, x1, y0, x1, y1, thick, col, alpha)
-        draw_aa_stroke(mut fb, x0, ym, x1, ym, thick, col, alpha)
-    } else if c == 73 { // I
-        draw_aa_stroke(mut fb, xm, y0, xm, y1, thick, col, alpha)
-        draw_aa_stroke(mut fb, qx1, y0, qx3, y0, thick, col, alpha)
-        draw_aa_stroke(mut fb, qx1, y1, qx3, y1, thick, col, alpha)
-    } else if c == 74 { // J
-        draw_aa_stroke(mut fb, x1, y0, x1, qy3, thick, col, alpha)
-        draw_aa_stroke(mut fb, x1, qy3, xm, y1, thick, col, alpha)
-        draw_aa_stroke(mut fb, xm, y1, x0, qy3, thick, col, alpha)
-    } else if c == 75 { // K
-        draw_aa_stroke(mut fb, x0, y0, x0, y1, thick, col, alpha)
-        draw_aa_stroke(mut fb, x1, y0, x0 + w * 0.12, ym, thick, col, alpha)
-        draw_aa_stroke(mut fb, x0 + w * 0.12, ym, x1, y1, thick, col, alpha)
-    } else if c == 76 { // L
-        draw_aa_stroke(mut fb, x0, y0, x0, y1, thick, col, alpha)
-        draw_aa_stroke(mut fb, x0, y1, x1, y1, thick, col, alpha)
-    } else if c == 77 { // M
-        draw_aa_stroke(mut fb, x0, y1, x0, y0, thick, col, alpha)
-        draw_aa_stroke(mut fb, x0, y0, xm, ym + h * 0.08, thick, col, alpha)
-        draw_aa_stroke(mut fb, xm, ym + h * 0.08, x1, y0, thick, col, alpha)
-        draw_aa_stroke(mut fb, x1, y0, x1, y1, thick, col, alpha)
-    } else if c == 78 { // N
-        draw_aa_stroke(mut fb, x0, y1, x0, y0, thick, col, alpha)
-        draw_aa_stroke(mut fb, x0, y0, x1, y1, thick, col, alpha)
-        draw_aa_stroke(mut fb, x1, y1, x1, y0, thick, col, alpha)
-    } else if c == 79 || c == 48 { // O / 0
-        draw_aa_stroke(mut fb, qx1, y0, qx3, y0, thick, col, alpha)
-        draw_aa_stroke(mut fb, qx3, y0, x1, y0 + h * 0.22, thick, col, alpha)
-        draw_aa_stroke(mut fb, x1, y0 + h * 0.22, x1, y1 - h * 0.22, thick, col, alpha)
-        draw_aa_stroke(mut fb, x1, y1 - h * 0.22, qx3, y1, thick, col, alpha)
-        draw_aa_stroke(mut fb, qx3, y1, qx1, y1, thick, col, alpha)
-        draw_aa_stroke(mut fb, qx1, y1, x0, y1 - h * 0.22, thick, col, alpha)
-        draw_aa_stroke(mut fb, x0, y1 - h * 0.22, x0, y0 + h * 0.22, thick, col, alpha)
-        draw_aa_stroke(mut fb, x0, y0 + h * 0.22, qx1, y0, thick, col, alpha)
-    } else if c == 80 { // P
-        draw_aa_stroke(mut fb, x0, y0, x0, y1, thick, col, alpha)
-        draw_aa_stroke(mut fb, x0, y0, qx3, y0, thick, col, alpha)
-        draw_aa_stroke(mut fb, qx3, y0, x1, qy1, thick, col, alpha)
-        draw_aa_stroke(mut fb, x1, qy1, qx3, ym, thick, col, alpha)
-        draw_aa_stroke(mut fb, qx3, ym, x0, ym, thick, col, alpha)
-    } else if c == 81 { // Q
-        draw_aa_stroke(mut fb, xm, y0, x1, qy1, thick, col, alpha)
-        draw_aa_stroke(mut fb, x1, qy1, x1, qy3, thick, col, alpha)
-        draw_aa_stroke(mut fb, x1, qy3, xm, y1, thick, col, alpha)
-        draw_aa_stroke(mut fb, xm, y1, x0, qy3, thick, col, alpha)
-        draw_aa_stroke(mut fb, x0, qy3, x0, qy1, thick, col, alpha)
-        draw_aa_stroke(mut fb, x0, qy1, xm, y0, thick, col, alpha)
-        draw_aa_stroke(mut fb, xm + w * 0.1, qy3, x1 + w * 0.08, y1 + h * 0.06, thick, col, alpha)
-    } else if c == 82 { // R
-        draw_aa_stroke(mut fb, x0, y0, x0, y1, thick, col, alpha)
-        draw_aa_stroke(mut fb, x0, y0, qx3, y0, thick, col, alpha)
-        draw_aa_stroke(mut fb, qx3, y0, x1, qy1, thick, col, alpha)
-        draw_aa_stroke(mut fb, x1, qy1, qx3, ym, thick, col, alpha)
-        draw_aa_stroke(mut fb, qx3, ym, x0, ym, thick, col, alpha)
-        draw_aa_stroke(mut fb, xm + w * 0.08, ym, x1, y1, thick, col, alpha)
-    } else if c == 83 { // S
-        draw_aa_stroke(mut fb, x1, y0 + h * 0.14, xm, y0, thick, col, alpha)
-        draw_aa_stroke(mut fb, xm, y0, x0, qy1, thick, col, alpha)
-        draw_aa_stroke(mut fb, x0, qy1, xm, ym, thick, col, alpha)
-        draw_aa_stroke(mut fb, xm, ym, x1, qy3, thick, col, alpha)
-        draw_aa_stroke(mut fb, x1, qy3, xm, y1, thick, col, alpha)
-        draw_aa_stroke(mut fb, xm, y1, x0, y1 - h * 0.14, thick, col, alpha)
-    } else if c == 84 { // T
-        draw_aa_stroke(mut fb, x0, y0, x1, y0, thick, col, alpha)
-        draw_aa_stroke(mut fb, xm, y0, xm, y1, thick, col, alpha)
-    } else if c == 85 { // U
-        draw_aa_stroke(mut fb, x0, y0, x0, qy3, thick, col, alpha)
-        draw_aa_stroke(mut fb, x0, qy3, xm, y1, thick, col, alpha)
-        draw_aa_stroke(mut fb, xm, y1, x1, qy3, thick, col, alpha)
-        draw_aa_stroke(mut fb, x1, qy3, x1, y0, thick, col, alpha)
-    } else if c == 86 { // V
-        draw_aa_stroke(mut fb, x0, y0, xm, y1, thick, col, alpha)
-        draw_aa_stroke(mut fb, xm, y1, x1, y0, thick, col, alpha)
-    } else if c == 87 { // W
-        draw_aa_stroke(mut fb, x0, y0, qx1, y1, thick, col, alpha)
-        draw_aa_stroke(mut fb, qx1, y1, xm, ym, thick, col, alpha)
-        draw_aa_stroke(mut fb, xm, ym, qx3, y1, thick, col, alpha)
-        draw_aa_stroke(mut fb, qx3, y1, x1, y0, thick, col, alpha)
-    } else if c == 88 { // X
-        draw_aa_stroke(mut fb, x0, y0, x1, y1, thick, col, alpha)
-        draw_aa_stroke(mut fb, x1, y0, x0, y1, thick, col, alpha)
-    } else if c == 89 { // Y
-        draw_aa_stroke(mut fb, x0, y0, xm, ym, thick, col, alpha)
-        draw_aa_stroke(mut fb, x1, y0, xm, ym, thick, col, alpha)
-        draw_aa_stroke(mut fb, xm, ym, xm, y1, thick, col, alpha)
-    } else if c == 90 { // Z
-        draw_aa_stroke(mut fb, x0, y0, x1, y0, thick, col, alpha)
-        draw_aa_stroke(mut fb, x1, y0, x0, y1, thick, col, alpha)
-        draw_aa_stroke(mut fb, x0, y1, x1, y1, thick, col, alpha)
-    } else if c == 49 { // 1
-        draw_aa_stroke(mut fb, qx1, qy1, xm, y0, thick, col, alpha)
-        draw_aa_stroke(mut fb, xm, y0, xm, y1, thick, col, alpha)
-        draw_aa_stroke(mut fb, qx1, y1, qx3 + w * 0.1, y1, thick, col, alpha)
-    } else if c == 50 { // 2
-        draw_aa_stroke(mut fb, x0, qy1, xm, y0, thick, col, alpha)
-        draw_aa_stroke(mut fb, xm, y0, x1, qy1, thick, col, alpha)
-        draw_aa_stroke(mut fb, x1, qy1, x0, y1, thick, col, alpha)
-        draw_aa_stroke(mut fb, x0, y1, x1, y1, thick, col, alpha)
-    } else if c == 51 { // 3
-        draw_aa_stroke(mut fb, x0, y0 + h * 0.12, xm, y0, thick, col, alpha)
-        draw_aa_stroke(mut fb, xm, y0, x1, qy1, thick, col, alpha)
-        draw_aa_stroke(mut fb, x1, qy1, xm, ym, thick, col, alpha)
-        draw_aa_stroke(mut fb, xm, ym, x1, qy3, thick, col, alpha)
-        draw_aa_stroke(mut fb, x1, qy3, xm, y1, thick, col, alpha)
-        draw_aa_stroke(mut fb, xm, y1, x0, y1 - h * 0.12, thick, col, alpha)
-    } else if c == 52 { // 4
-        draw_aa_stroke(mut fb, qx3, y1, qx3, y0, thick, col, alpha)
-        draw_aa_stroke(mut fb, qx3, y0, x0, ym + h * 0.12, thick, col, alpha)
-        draw_aa_stroke(mut fb, x0, ym + h * 0.12, x1, ym + h * 0.12, thick, col, alpha)
-    } else if c == 53 { // 5
-        draw_aa_stroke(mut fb, x1, y0, x0, y0, thick, col, alpha)
-        draw_aa_stroke(mut fb, x0, y0, x0, ym, thick, col, alpha)
-        draw_aa_stroke(mut fb, x0, ym, qx3, ym, thick, col, alpha)
-        draw_aa_stroke(mut fb, qx3, ym, x1, qy3, thick, col, alpha)
-        draw_aa_stroke(mut fb, x1, qy3, xm, y1, thick, col, alpha)
-        draw_aa_stroke(mut fb, xm, y1, x0, y1 - h * 0.12, thick, col, alpha)
-    } else if c == 54 { // 6
-        draw_aa_stroke(mut fb, x1, y0 + h * 0.10, xm, y0, thick, col, alpha)
-        draw_aa_stroke(mut fb, xm, y0, x0, qy1, thick, col, alpha)
-        draw_aa_stroke(mut fb, x0, qy1, x0, qy3, thick, col, alpha)
-        draw_aa_stroke(mut fb, x0, qy3, xm, y1, thick, col, alpha)
-        draw_aa_stroke(mut fb, xm, y1, x1, qy3, thick, col, alpha)
-        draw_aa_stroke(mut fb, x1, qy3, xm, ym, thick, col, alpha)
-        draw_aa_stroke(mut fb, xm, ym, x0, qy3 * 0.5 + ym * 0.5, thick, col, alpha)
-    } else if c == 55 { // 7
-        draw_aa_stroke(mut fb, x0, y0, x1, y0, thick, col, alpha)
-        draw_aa_stroke(mut fb, x1, y0, qx1 + w * 0.12, y1, thick, col, alpha)
-    } else if c == 56 { // 8
-        draw_aa_stroke(mut fb, xm, y0, x1, qy1, thick, col, alpha)
-        draw_aa_stroke(mut fb, x1, qy1, xm, ym, thick, col, alpha)
-        draw_aa_stroke(mut fb, xm, ym, x0, qy1, thick, col, alpha)
-        draw_aa_stroke(mut fb, x0, qy1, xm, y0, thick, col, alpha)
-        draw_aa_stroke(mut fb, xm, ym, x1, qy3, thick, col, alpha)
-        draw_aa_stroke(mut fb, x1, qy3, xm, y1, thick, col, alpha)
-        draw_aa_stroke(mut fb, xm, y1, x0, qy3, thick, col, alpha)
-        draw_aa_stroke(mut fb, x0, qy3, xm, ym, thick, col, alpha)
-    } else if c == 57 { // 9
-        draw_aa_stroke(mut fb, x0, y1 - h * 0.10, xm, y1, thick, col, alpha)
-        draw_aa_stroke(mut fb, xm, y1, x1, qy3, thick, col, alpha)
-        draw_aa_stroke(mut fb, x1, qy3, x1, qy1, thick, col, alpha)
-        draw_aa_stroke(mut fb, x1, qy1, xm, y0, thick, col, alpha)
-        draw_aa_stroke(mut fb, xm, y0, x0, qy1, thick, col, alpha)
-        draw_aa_stroke(mut fb, x0, qy1, xm, ym, thick, col, alpha)
-        draw_aa_stroke(mut fb, xm, ym, x1, qy1 * 0.5 + ym * 0.5, thick, col, alpha)
-    } else if c == 46 { // .
-        draw_aa_stroke(mut fb, xm, y1 - thick * 0.6, xm, y1 - thick * 0.4, thick * 1.15, col, alpha)
-    } else if c == 58 { // :
-        draw_aa_stroke(mut fb, xm, qy1 + h * 0.08, xm, qy1 + h * 0.10, thick * 1.1, col, alpha)
-        draw_aa_stroke(mut fb, xm, qy3 - h * 0.08, xm, qy3 - h * 0.06, thick * 1.1, col, alpha)
-    } else if c == 33 { // !
-        draw_aa_stroke(mut fb, xm, y0, xm, y + h * 0.66, thick, col, alpha)
-        draw_aa_stroke(mut fb, xm, y1 - thick * 0.6, xm, y1 - thick * 0.4, thick * 1.15, col, alpha)
-    } else if c == 47 { // /
-        draw_aa_stroke(mut fb, x1, y0, x0, y1, thick, col, alpha)
-    } else if c == 45 { // -
-        draw_aa_stroke(mut fb, qx1, ym, qx3, ym, thick, col, alpha)
-    }
+priv fn glyph_width(ch: u8, h: f32) -> f32 {
+    let cw: f32 = h * 0.58
+    if ch == 46 || ch == 33 || ch == 58 { cw * 0.34 }
+    else if ch == 73 || ch == 49 { cw * 0.58 }
+    else if ch == 77 || ch == 87 { cw * 1.12 }
+    else { cw }
 }
 
 priv fn draw_vec_str(mut fb: [u32], s: str, x: f32, y: f32, h: f32, thick: f32, col: u32, shadow_col: u32) -> f32 {
-    let cw: f32 = h * 0.60
-    let adv: f32 = h * 0.80
+    let track: f32 = h * 0.25 + thick * 1.15
     let cx: f32 = x
     let n: u64 = s.len()
     for i in 0..n {
         let ch: u8 = s.byte(i)
         if ch != 32 {
-            let w_use: f32 = if ch == 46 || ch == 33 || ch == 58 { cw * 0.35 } else if ch == 73 || ch == 49 { cw * 0.65 } else { cw }
+            let w_use: f32 = glyph_width(ch, h)
             if shadow_col != 0 {
-                let sh: f32 = max_f32(1.5, thick * 0.95)
-                draw_vec_char(mut fb, ch, cx + sh, y + sh + 0.5, w_use, h, thick * 1.05, shadow_col, 0.45)
+                let sh: f32 = max_f32(1.4, thick * 0.90)
+                draw_vec_char(mut fb, ch, cx + sh, y + sh + 0.5, w_use, h, thick, shadow_col, 0.34)
             }
             draw_vec_char(mut fb, ch, cx, y, w_use, h, thick, col, 1.0)
-            cx += w_use + h * 0.22
+            cx += w_use + track
         } else {
-            cx += adv * 0.55
+            cx += h * 0.42
         }
     }
     cx
 }
 
-priv fn measure_vec_str(s: str, h: f32) -> f32 {
-    let cw: f32 = h * 0.60
-    let adv: f32 = h * 0.80
+priv fn measure_vec_str(s: str, h: f32, thick: f32) -> f32 {
+    let track: f32 = h * 0.25 + thick * 1.15
     let cx: f32 = 0.0
     let n: u64 = s.len()
     for i in 0..n {
         let ch: u8 = s.byte(i)
         if ch != 32 {
-            let w_use: f32 = if ch == 46 || ch == 33 || ch == 58 { cw * 0.35 } else if ch == 73 || ch == 49 { cw * 0.65 } else { cw }
-            cx += w_use + h * 0.22
+            cx += glyph_width(ch, h) + track
         } else {
-            cx += adv * 0.55
+            cx += h * 0.42
         }
     }
-    max_f32(0.0, cx - h * 0.22)
+    max_f32(0.0, cx - track)
 }
 
 priv fn draw_vec_centered(mut fb: [u32], s: str, y: f32, h: f32, thick: f32, col: u32, shadow_col: u32) {
-    let w: f32 = measure_vec_str(s, h)
+    let w: f32 = measure_vec_str(s, h, thick)
     let _ = draw_vec_str(mut fb, s, (FB_W.to_f32() - w) * 0.5, y, h, thick, col, shadow_col)
+}
+
+priv fn measure_vec_u32(val: u32, h: f32, thick: f32, min_digits: i32) -> f32 {
+    let len: i32 = 0
+    let v: u32 = val
+    if v == 0 { len = 1 } else { while v > 0 && len < 10 { v = v / 10; len += 1 } }
+    if len < min_digits { len = min_digits }
+    let cw: f32 = h * 0.56
+    let track: f32 = h * 0.24 + thick * 1.10
+    max_f32(0.0, len.to_f32() * (cw + track) - track)
 }
 
 priv fn draw_vec_u32(mut fb: [u32], val: u32, x: f32, y: f32, h: f32, thick: f32, col: u32, shadow_col: u32, min_digits: i32) -> f32 {
@@ -324,17 +341,18 @@ priv fn draw_vec_u32(mut fb: [u32], val: u32, x: f32, y: f32, h: f32, thick: f32
         while v > 0 && len < 10 { digits[len.to_u64()] = v % 10; v = v / 10; len += 1 }
     }
     while len < min_digits && len < 10 { digits[len.to_u64()] = 0; len += 1 }
-    let cw: f32 = h * 0.58
+    let cw: f32 = h * 0.56
+    let track: f32 = h * 0.24 + thick * 1.10
     let cx: f32 = x
     let i: i32 = len - 1
     while i >= 0 {
         let ch: u8 = (48 + digits[i.to_u64()]).to_u8()
         if shadow_col != 0 {
-            let sh: f32 = max_f32(1.2, thick * 0.9)
-            draw_vec_char(mut fb, ch, cx + sh, y + sh, cw, h, thick, shadow_col, 0.38)
+            let sh: f32 = max_f32(1.2, thick * 0.85)
+            draw_vec_char(mut fb, ch, cx + sh, y + sh, cw, h, thick, shadow_col, 0.30)
         }
         draw_vec_char(mut fb, ch, cx, y, cw, h, thick, col, 1.0)
-        cx += cw + h * 0.20
+        cx += cw + track
         i -= 1
     }
     cx
@@ -367,8 +385,8 @@ priv fn draw_paper_card(
     alpha: f32,
 ) {
     let r: f32 = min_f32(rad.to_f32(), min_f32(w.to_f32(), h.to_f32()) * 0.5)
-    let sh_off_x: f32 = 3.0
-    let sh_off_y: f32 = 4.0
+    let sh_off_x: f32 = 2.5
+    let sh_off_y: f32 = 3.5
     let x0: i32 = max_f32(0.0, (x - 4).to_f32()).to_i32()
     let y0: i32 = max_f32(0.0, (y - 4).to_f32()).to_i32()
     let x1: i32 = min_f32(FB_W.to_f32(), (x + w + 8).to_f32()).to_i32()
@@ -396,15 +414,14 @@ priv fn draw_paper_card(
             let idx: u64 = row_off + px.to_u64()
             if dist <= 0.85 {
                 let cov: f32 = clamp_f32(0.85 - dist, 0.0, 1.0)
-                let col: u32 = if accent_col != 0 && fx < x.to_f32() + 7.5 { accent_col } else { bg_col }
+                let col: u32 = if accent_col != 0 && fx < x.to_f32() + 7.0 { accent_col } else { bg_col }
                 fb[idx] = lerp_rgba(fb[idx], col, alpha * cov)
             } else {
-                // Soft shadow behind card
                 let sx_q: f32 = clamp_f32(fx - sh_off_x, cx0, cx1)
                 let sdx: f32 = (fx - sh_off_x) - sx_q
                 let sdist: f32 = sqrt_f32(sdx * sdx + sdy * sdy) - r
                 if sdist < 4.0 {
-                    let sh_a: f32 = clamp_f32((4.0 - sdist) / 5.5, 0.0, 1.0) * 0.26
+                    let sh_a: f32 = clamp_f32((4.0 - sdist) / 5.5, 0.0, 1.0) * 0.24
                     fb[idx] = lerp_rgba(fb[idx], sh_col, sh_a)
                 }
             }
@@ -454,7 +471,7 @@ priv fn draw_orbital_arc(
                         if dd <= half_t + 0.5 {
                             let cov: f32 = clamp_f32(half_t + 0.5 - dd, 0.0, 1.0)
                             let idx: u64 = row + xx.to_u64()
-                            fb[idx] = lerp_rgba(fb[idx], col, alpha * cov * 0.30)
+                            fb[idx] = lerp_rgba(fb[idx], col, alpha * cov * 0.28)
                         }
                     }
                     dx += 1
@@ -466,7 +483,7 @@ priv fn draw_orbital_arc(
     }
 }
 
-/// Cohesive Art-Directed Indie UI (Warm Storybook Cream Cards, Crisp Ink Geometric Type, Cherry-Crimson Accent)!
+/// Cohesive Art-Directed Indie UI (Warm Storybook Cream Cards, Silky SDF Geometric Type, Snug Auto-Fitted Badges)!
 pub fn draw_hud(mut fb: [u32], state: [f32], hsx: f32, hsy: f32, r_h: f32) {
     let phase: u32 = state[ST_PHASE].to_u32()
     let t: f32 = state[ST_ELAPSED]
@@ -477,95 +494,114 @@ pub fn draw_hud(mut fb: [u32], state: [f32], hsx: f32, hsy: f32, r_h: f32) {
     let deep_shadow: u32 = pack_rgba(28, 16, 28)
 
     if phase == PHASE_TITLE {
-        // Framed cleanly at top-center ABOVE the fountain (zero fountain overlap!)
-        let tw: f32 = measure_vec_str("BLOOD HORIZON", 42.0)
-        let card_w: i32 = (tw + 68.0).to_i32()
+        // Generous editorial title plaque framed cleanly ABOVE the fountain with balanced vertical breathing room!
+        let tw: f32 = measure_vec_str("BLOOD HORIZON", 38.0, 3.2)
+        let sub_w: f32 = measure_vec_str("DEVOUR THE CITY  -  SWALLOW THE PLANET", 10.5, 1.0)
+        let card_w: i32 = (max_f32(tw, sub_w) + 64.0).to_i32()
         let card_x: i32 = (FB_W.to_i32() - card_w) / 2
-        draw_paper_card(mut fb, card_x, 18, card_w, 86, 18, paper, 0, 0.94)
-        draw_vec_centered(mut fb, "BLOOD HORIZON", 30.0, 42.0, 3.6, crimson, deep_shadow)
-        draw_vec_centered(mut fb, "DEVOUR THE CITY  -  SWALLOW THE PLANET", 82.0, 11.5, 1.15, muted_ink, 0)
+        draw_paper_card(mut fb, card_x, 14, card_w, 96, 18, paper, 0, 0.95)
+        draw_vec_centered(mut fb, "BLOOD HORIZON", 28.0, 38.0, 3.2, crimson, deep_shadow)
+        // Subtle editorial hairline divider between title & tagline
+        draw_rect(mut fb, card_x + 48, 76, card_w - 96, 2, pack_rgba(232, 222, 212))
+        draw_vec_centered(mut fb, "DEVOUR THE CITY  -  SWALLOW THE PLANET", 86.0, 10.5, 1.0, muted_ink, 0)
 
         // Clean warm-paper call-to-action pill at bottom
-        draw_paper_card(mut fb, 286, 464, 388, 52, 26, paper, 0, 0.94)
+        let cta_w: f32 = measure_vec_str("CLICK OR PRESS ANY KEY TO PLAY", 13.0, 1.3)
+        let bot_w: i32 = (cta_w + 56.0).to_i32()
+        let bot_x: i32 = (FB_W.to_i32() - bot_w) / 2
+        draw_paper_card(mut fb, bot_x, 460, bot_w, 56, 26, paper, 0, 0.95)
         let cta_col: u32 = if ((t * 2.2).to_u32() & 1) == 0 { crimson } else { ink }
-        draw_vec_centered(mut fb, "CLICK OR PRESS ANY KEY TO PLAY", 476.0, 14.0, 1.45, cta_col, 0)
-        draw_vec_centered(mut fb, "WASD / ARROWS / DRAG TO MOVE", 497.0, 9.5, 0.95, muted_ink, 0)
+        draw_vec_centered(mut fb, "CLICK OR PRESS ANY KEY TO PLAY", 472.0, 13.0, 1.3, cta_col, 0)
+        draw_vec_centered(mut fb, "WASD / ARROWS / DRAG TO MOVE", 495.0, 9.5, 0.9, muted_ink, 0)
         return
     }
 
     if phase == PHASE_SPEW {
         let spew_t: f32 = state[ST_SPEW_T]
-        draw_paper_card(mut fb, 300, 10, 360, 42, 16, paper, 0, 0.94)
-        draw_vec_centered(mut fb, "PLANET DEVOURED!", 20.0, 22.0, 2.2, crimson, 0)
+        let pw0: i32 = (measure_vec_str("PLANET DEVOURED!", 20.0, 2.0) + 52.0).to_i32()
+        draw_paper_card(mut fb, (FB_W.to_i32() - pw0) / 2, 12, pw0, 44, 18, paper, 0, 0.95)
+        draw_vec_centered(mut fb, "PLANET DEVOURED!", 24.0, 20.0, 2.0, crimson, 0)
         if spew_t > 1.8 {
-            draw_paper_card(mut fb, 28, 22, 198, 106, 16, paper, crimson, 0.94)
-            let _ = draw_vec_str(mut fb, "SCORE", 48.0, 34.0, 11.0, 1.1, muted_ink, 0)
-            let _ = draw_vec_u32(mut fb, state[ST_SCORE].to_u32(), 48.0, 52.0, 22.0, 2.1, ink, 0, 1)
-            let _ = draw_vec_str(mut fb, "MAX COMBO", 48.0, 84.0, 10.0, 1.0, muted_ink, 0)
-            let x_end: f32 = draw_vec_str(mut fb, "X", 48.0, 100.0, 16.0, 1.6, crimson, 0)
-            let _ = draw_vec_u32(mut fb, state[ST_MAX_MULT].to_u32(), x_end + 3.0, 100.0, 16.0, 1.6, crimson, 0, 1)
+            draw_paper_card(mut fb, 28, 22, 214, 112, 16, paper, crimson, 0.95)
+            let _ = draw_vec_str(mut fb, "SCORE", 48.0, 34.0, 10.5, 1.0, muted_ink, 0)
+            let _ = draw_vec_u32(mut fb, state[ST_SCORE].to_u32(), 48.0, 52.0, 20.0, 1.9, ink, 0, 1)
+            let _ = draw_vec_str(mut fb, "MAX COMBO", 48.0, 86.0, 10.0, 0.95, muted_ink, 0)
+            let x_end: f32 = draw_vec_str(mut fb, "X", 48.0, 103.0, 15.0, 1.5, crimson, 0)
+            let _ = draw_vec_u32(mut fb, state[ST_MAX_MULT].to_u32(), x_end + 1.0, 103.0, 15.0, 1.5, crimson, 0, 1)
 
-            draw_paper_card(mut fb, 734, 22, 198, 106, 16, paper, ink, 0.94)
-            let _ = draw_vec_str(mut fb, "DEVOURED", 754.0, 34.0, 11.0, 1.1, muted_ink, 0)
-            let _ = draw_vec_u32(mut fb, state[ST_EATEN].to_u32(), 754.0, 52.0, 22.0, 2.1, ink, 0, 1)
-            let _ = draw_vec_str(mut fb, "TIME", 754.0, 84.0, 10.0, 1.0, muted_ink, 0)
+            draw_paper_card(mut fb, 718, 22, 214, 112, 16, paper, ink, 0.95)
+            let _ = draw_vec_str(mut fb, "DEVOURED", 738.0, 34.0, 10.5, 1.0, muted_ink, 0)
+            let _ = draw_vec_u32(mut fb, state[ST_EATEN].to_u32(), 738.0, 52.0, 20.0, 1.9, ink, 0, 1)
+            let _ = draw_vec_str(mut fb, "TIME", 738.0, 86.0, 10.0, 0.95, muted_ink, 0)
             let total_s: u32 = max_f32(0.0, state[ST_ELAPSED]).to_u32()
-            let t_end: f32 = draw_vec_u32(mut fb, total_s / 60, 754.0, 100.0, 16.0, 1.5, ink, 0, 2)
-            let t_col: f32 = draw_vec_str(mut fb, ":", t_end + 1.0, 100.0, 16.0, 1.5, ink, 0)
-            let _ = draw_vec_u32(mut fb, total_s % 60, t_col + 2.0, 100.0, 16.0, 1.5, ink, 0, 2)
+            let t_end: f32 = draw_vec_u32(mut fb, total_s / 60, 738.0, 103.0, 15.0, 1.45, ink, 0, 2)
+            let t_col: f32 = draw_vec_str(mut fb, ":", t_end - 1.0, 103.0, 15.0, 1.45, ink, 0)
+            let _ = draw_vec_u32(mut fb, total_s % 60, t_col + 1.0, 103.0, 15.0, 1.45, ink, 0, 2)
 
-            draw_paper_card(mut fb, 286, 480, 388, 42, 21, paper, 0, 0.94)
-            draw_vec_centered(mut fb, "CLICK OR PRESS R TO PLAY AGAIN", 494.0, 14.0, 1.45, crimson, 0)
+            let rw: i32 = (measure_vec_str("CLICK OR PRESS R TO PLAY AGAIN", 13.0, 1.3) + 54.0).to_i32()
+            draw_paper_card(mut fb, (FB_W.to_i32() - rw) / 2, 478, rw, 42, 21, paper, 0, 0.95)
+            draw_vec_centered(mut fb, "CLICK OR PRESS R TO PLAY AGAIN", 492.0, 13.0, 1.3, crimson, 0)
         }
         return
     }
 
-    // === ACTIVE GAMEPLAY: MINIMAL EDITORIAL WARM-CREAM HUD (Cohesive Palette, Zero Clutter!) ===
+    // === ACTIVE GAMEPLAY: SNUG AUTO-FITTED EDITORIAL WARM-CREAM HUD ===
     let radius: f32 = state[ST_RADIUS]
     let r_hud: f32 = clamp_f32(r_h * 1.38, 32.0, 158.0)
     let prog: f32 = clamp_f32(radius / R_CORE_UNLOCK, 0.0, 1.0)
-    if radius < 18.0 {
-        // Subtle crisp white/crimson progress arc only at early-mid scale (never cluttering skyscrapers!)
-        draw_orbital_arc(mut fb, hsx, hsy, r_hud, 0.65, PI + 0.35, 2.4, paper, 0.38)
-        draw_orbital_arc(mut fb, hsx, hsy, r_hud, PI + 0.35, PI + 0.35 - (PI - 0.30) * prog, 2.8, crimson, 0.85)
+    if radius < 16.0 && radius > 1.1 {
+        draw_orbital_arc(mut fb, hsx, hsy, r_hud, 0.65, PI + 0.35, 2.2, paper, 0.34)
+        draw_orbital_arc(mut fb, hsx, hsy, r_hud, PI + 0.35, PI + 0.35 - (PI - 0.30) * prog, 2.6, crimson, 0.80)
     }
 
-    // Top-Left Editorial Cream Card: Size + Score (unified crimson accent strip, crisp dark ink!)
-    draw_paper_card(mut fb, 20, 18, 154, 58, 14, paper, crimson, 0.93)
+    // Auto-fitted Top-Left Size + Score Card (zero awkward dead-space on right!)
+    let score_u: u32 = state[ST_SCORE].to_u32()
+    let score_line_w: f32 = measure_vec_str("SCORE", 10.0, 1.0) + 9.0 + measure_vec_u32(score_u, 10.0, 1.05, 1)
+    let size_line_w: f32 = if radius < 100.0 {
+        let m_int: u32 = radius.to_u32()
+        measure_vec_u32(m_int, 21.0, 2.1, 1) + 12.0 + measure_vec_u32(0, 21.0, 2.1, 1) + 18.0
+    } else {
+        measure_vec_str("PLANET", 19.0, 2.0)
+    }
+    let tl_w: i32 = clamp_f32(max_f32(score_line_w, size_line_w) + 38.0, 114.0, 196.0).to_i32()
+    draw_paper_card(mut fb, 20, 18, tl_w, 60, 14, paper, crimson, 0.94)
     if radius < 100.0 {
         let m_int: u32 = radius.to_u32()
         let m_dec: u32 = ((radius - m_int.to_f32()) * 10.0).to_u32()
-        let cx: f32 = draw_vec_u32(mut fb, m_int, 38.0, 28.0, 22.0, 2.2, ink, 0, 1)
-        let cx_d: f32 = draw_vec_str(mut fb, ".", cx - 2.0, 28.0, 22.0, 2.2, ink, 0)
-        let cx2: f32 = draw_vec_u32(mut fb, m_dec, cx_d, 28.0, 22.0, 2.2, ink, 0, 1)
-        let _ = draw_vec_str(mut fb, "M", cx2 + 2.0, 35.0, 15.0, 1.7, crimson, 0)
+        let cx: f32 = draw_vec_u32(mut fb, m_int, 38.0, 27.0, 21.0, 2.1, ink, 0, 1)
+        let cx_d: f32 = draw_vec_str(mut fb, ".", cx - 3.0, 27.0, 21.0, 2.1, ink, 0)
+        let cx2: f32 = draw_vec_u32(mut fb, m_dec, cx_d - 2.0, 27.0, 21.0, 2.1, ink, 0, 1)
+        let _ = draw_vec_str(mut fb, "M", cx2 + 1.0, 34.0, 14.0, 1.6, crimson, 0)
     } else {
-        let _ = draw_vec_str(mut fb, "PLANET", 38.0, 30.0, 20.0, 2.1, crimson, 0)
+        let _ = draw_vec_str(mut fb, "PLANET", 38.0, 29.0, 19.0, 2.0, crimson, 0)
     }
-    let sc_x: f32 = draw_vec_str(mut fb, "SCORE", 38.0, 57.0, 10.5, 1.05, muted_ink, 0)
-    let _ = draw_vec_u32(mut fb, state[ST_SCORE].to_u32(), sc_x + 7.0, 57.0, 10.5, 1.15, ink, 0, 1)
+    let sc_x: f32 = draw_vec_str(mut fb, "SCORE", 38.0, 57.0, 10.0, 1.0, muted_ink, 0)
+    let _ = draw_vec_u32(mut fb, score_u, sc_x + 4.0, 57.0, 10.0, 1.05, ink, 0, 1)
 
-    // Top-Right Editorial Combo Card (appears cleanly when combo >= 2!)
+    // Auto-fitted Top-Right Combo Card (snugly centered around X<mult> + matching decay bar!)
     let mult: u32 = state[ST_MULT].to_u32()
     let m_timer: f32 = state[ST_MULT_TIMER]
     let pop: f32 = state[ST_MULT_POP]
     if m_timer > 0.0 && mult >= 2 {
         let m_prog: f32 = clamp_f32(m_timer / 1.65, 0.0, 1.0)
         let pop_eased: f32 = motion.ease_at(motion.Ease.BackOut, clamp_f32(pop, 0.0, 1.0))
-        let pw: i32 = 108 + (pop_eased * 8.0).to_i32()
+        let tx_h: f32 = 21.0 + pop_eased * 2.5
+        let tx_t: f32 = 2.1 + pop_eased * 0.2
+        let combo_w: f32 = measure_vec_str("X", tx_h, tx_t) + 4.0 + measure_vec_u32(mult, tx_h, tx_t, 1)
+        let pw: i32 = clamp_f32(combo_w + 42.0, 78.0, 128.0).to_i32()
         let px: i32 = FB_W.to_i32() - 20 - pw
-        draw_paper_card(mut fb, px, 18, pw, 54, 14, paper, crimson, 0.94)
-        let tx_h: f32 = 22.0 + pop_eased * 3.0
-        let x_e: f32 = draw_vec_str(mut fb, "X", (px + 20).to_f32(), 26.0, tx_h, 2.2, crimson, 0)
-        let _ = draw_vec_u32(mut fb, mult, x_e + 2.0, 26.0, tx_h, 2.3, ink, 0, 1)
-        // Sleek rounded progress bar at card bottom
-        let bar_w: i32 = pw - 34
+        draw_paper_card(mut fb, px, 18, pw, 56, 14, paper, crimson, 0.95)
+        let content_x: f32 = (px + 7).to_f32() + ((pw - 7).to_f32() - combo_w) * 0.5
+        let x_e: f32 = draw_vec_str(mut fb, "X", content_x, 26.0, tx_h, tx_t, crimson, 0)
+        let _ = draw_vec_u32(mut fb, mult, x_e - 1.0, 26.0, tx_h, tx_t, ink, 0, 1)
+        let bar_x: i32 = px + 18
+        let bar_w: i32 = pw - 30
         let fill_w: i32 = max_f32(3.0, bar_w.to_f32() * m_prog).to_i32()
-        draw_rect(mut fb, px + 20, 58, bar_w, 4, pack_rgba(228, 218, 210))
-        draw_rect(mut fb, px + 20, 58, fill_w, 4, crimson)
+        draw_rect(mut fb, bar_x, 59, bar_w, 4, pack_rgba(228, 218, 210))
+        draw_rect(mut fb, bar_x, 59, fill_w, 4, crimson)
     }
 
-    // Refined Editorial Milestone Tag (replaces cheesy arcade banners!)
+    // Refined Editorial Milestone Tag (crisp centered pill!)
     if state[ST_BANNER_TIMER] > 0.0 {
         let b_text: str = match state[ST_BANNER_KIND].to_u32() {
             2 => "RUSH HOUR",
@@ -574,9 +610,9 @@ pub fn draw_hud(mut fb: [u32], state: [f32], hsx: f32, hsy: f32, r_h: f32) {
             5 => "PLANETARY MASS",
             _ => "CORE EXPOSED",
         }
-        let bw_p: i32 = (measure_vec_str(b_text, 18.0) + 46.0).to_i32()
-        draw_paper_card(mut fb, (FB_W.to_i32() - bw_p) / 2, 18, bw_p, 40, 20, paper, 0, 0.93)
-        draw_vec_centered(mut fb, b_text, 29.0, 18.0, 1.9, crimson, 0)
+        let bw_p: i32 = (measure_vec_str(b_text, 16.5, 1.75) + 46.0).to_i32()
+        draw_paper_card(mut fb, (FB_W.to_i32() - bw_p) / 2, 18, bw_p, 40, 20, paper, 0, 0.94)
+        draw_vec_centered(mut fb, b_text, 30.0, 16.5, 1.75, crimson, 0)
     } else if state[ST_STREAK_TIMER] > 0.0 {
         let s_text: str = match state[ST_STREAK_BANNER].to_u32() {
             1 => "TASTY",
@@ -587,21 +623,21 @@ pub fn draw_hud(mut fb: [u32], state: [f32], hsx: f32, hsy: f32, r_h: f32) {
             6 => "APOCALYPSE",
             _ => "SINGULARITY",
         }
-        let sw_p: i32 = (measure_vec_str(s_text, 18.0) + 46.0).to_i32()
-        draw_paper_card(mut fb, (FB_W.to_i32() - sw_p) / 2, 18, sw_p, 40, 20, paper, 0, 0.93)
-        draw_vec_centered(mut fb, s_text, 29.0, 18.0, 1.9, crimson, 0)
+        let sw_p: i32 = (measure_vec_str(s_text, 16.5, 1.75) + 46.0).to_i32()
+        draw_paper_card(mut fb, (FB_W.to_i32() - sw_p) / 2, 18, sw_p, 40, 20, paper, 0, 0.94)
+        draw_vec_centered(mut fb, s_text, 30.0, 16.5, 1.75, crimson, 0)
     }
 
     // Toggleable [F] Engine Telemetry
     if state[ST_SHOW_TELEM] > 0.5 {
-        draw_paper_card(mut fb, 20, 86, 134, 86, 12, paper, ink, 0.92)
+        draw_paper_card(mut fb, 20, 86, 146, 86, 12, paper, ink, 0.93)
         let _ = draw_vec_str(mut fb, "FPS", 34.0, 96.0, 9.0, 0.9, muted_ink, 0)
-        let _ = draw_vec_u32(mut fb, state[ST_FPS].to_u32(), 90.0, 96.0, 9.0, 0.9, ink, 0, 1)
+        let _ = draw_vec_u32(mut fb, state[ST_FPS].to_u32(), 96.0, 96.0, 9.0, 0.9, ink, 0, 1)
         let _ = draw_vec_str(mut fb, "TRIS", 34.0, 112.0, 9.0, 0.9, muted_ink, 0)
-        let _ = draw_vec_u32(mut fb, state[ST_TRIS_DRAWN].to_u32(), 90.0, 112.0, 9.0, 0.9, ink, 0, 1)
+        let _ = draw_vec_u32(mut fb, state[ST_TRIS_DRAWN].to_u32(), 96.0, 112.0, 9.0, 0.9, ink, 0, 1)
         let _ = draw_vec_str(mut fb, "CROWD", 34.0, 128.0, 9.0, 0.9, muted_ink, 0)
-        let _ = draw_vec_u32(mut fb, state[ST_CROWD_COUNT].to_u32(), 90.0, 128.0, 9.0, 0.9, ink, 0, 1)
-        let _ = draw_vec_str(mut fb, "WASM", 34.0, 144.0, 9.0, 0.9, muted_ink, 0)
-        let _ = draw_vec_u32(mut fb, state[ST_WASM_KB].to_u32(), 90.0, 144.0, 9.0, 0.9, crimson, 0, 1)
+        let _ = draw_vec_u32(mut fb, state[ST_CROWD_COUNT].to_u32(), 96.0, 128.0, 9.0, 0.9, ink, 0, 1)
+        let _ = draw_vec_str(mut fb, "PTS", 34.0, 144.0, 9.0, 0.9, muted_ink, 0)
+        let _ = draw_vec_u32(mut fb, state[ST_ACTIVE_PTS].to_u32(), 96.0, 144.0, 9.0, 0.9, ink, 0, 1)
     }
 }

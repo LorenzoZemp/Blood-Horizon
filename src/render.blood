@@ -226,52 +226,53 @@ priv fn render_raycast_ground(
                 let col: u32 = shade_ground_px(wx, wz, elapsed, chaos)
                 if !is_title {
                     let bval: f32 = sample_blood_bilinear(blood_grid, wx, wz)
-                    if bval > 0.10 {
-                        // Hyper-realistic fluid-sim ground splats with procedural splash-finger edges, surface-tension meniscus & glossy wet specular!
+                    if bval > 0.14 {
+                        // Crisp, translucent glossy bright-ruby fluid ground puddles (zero polka-dot mottling, ground legible underneath!)
                         let b_dx: f32 = sample_blood_bilinear(blood_grid, wx + 0.55, wz) - sample_blood_bilinear(blood_grid, wx - 0.55, wz)
                         let b_dz: f32 = sample_blood_bilinear(blood_grid, wx, wz + 0.55) - sample_blood_bilinear(blood_grid, wx, wz - 0.55)
-                        // Multi-scale organic splash-finger boundary perturbation (creates crisp fluid-sim ground splats!)
-                        let splat1: f32 = sin_f32(wx * 1.15 + cos_f32(wz * 0.95) * 2.1) * cos_f32(wz * 1.05 - sin_f32(wx * 0.88) * 1.9)
-                        let splat2: f32 = sin_f32(wx * 2.85 - wz * 2.40 + sin_f32(wz * 1.75) * 1.6) * cos_f32(wz * 2.65 + wx * 1.95)
-                        let rip_x: f32 = sin_f32(wx * 2.6 - elapsed * 2.2 + cos_f32(wz * 2.2) * 1.3) * 0.10
-                        let rip_z: f32 = cos_f32(wz * 2.5 + elapsed * 1.9 + sin_f32(wx * 2.1) * 1.3) * 0.10
-                        let b_eff: f32 = bval + splat1 * 0.11 + splat2 * 0.055 + (rip_x + rip_z) * 0.22
-                        if b_eff > 0.24 {
-                            // Crisp glossy crimson fluid-sim ground puddle (deep burgundy core -> vivid bright cherry rim, ZERO milky blotches!)
-                            let cov: f32 = smoothstep_f32(0.24, 0.285, b_eff)
-                            let thick: f32 = clamp_f32((b_eff - 0.24) * 1.45, 0.0, 1.0)
-                            let edge_ring: f32 = clamp_f32(1.0 - (b_eff - 0.24) * 8.5, 0.0, 1.0)
-                            let shallow_red: u32 = pack_rgba(246, 18, 32)
-                            let mid_red: u32 = pack_rgba(196, 8, 22)
-                            let deep_burgundy: u32 = pack_rgba(128, 4, 16)
-                            let fluid_c: u32 = if thick < 0.48 {
-                                lerp_rgba(shallow_red, mid_red, thick / 0.48)
+                        let edge_wave: f32 = sin_f32(wx * 0.85 + cos_f32(wz * 0.78) * 1.65) * 0.048
+                        let b_eff: f32 = bval + edge_wave
+                        if b_eff > 0.28 {
+                            let cov: f32 = smoothstep_f32(0.28, 0.34, b_eff)
+                            let thick: f32 = clamp_f32((b_eff - 0.28) * 1.15, 0.0, 1.0)
+                            let edge_ring: f32 = clamp_f32(1.0 - (b_eff - 0.28) * 7.5, 0.0, 1.0)
+                            let shallow_red: u32 = pack_rgba(252, 20, 36)
+                            let mid_red: u32 = pack_rgba(222, 10, 26)
+                            let deep_ruby: u32 = pack_rgba(164, 6, 18)
+                            let fluid_c: u32 = if thick < 0.52 {
+                                lerp_rgba(shallow_red, mid_red, thick / 0.52)
                             } else {
-                                lerp_rgba(mid_red, deep_burgundy, (thick - 0.48) / 0.52)
+                                lerp_rgba(mid_red, deep_ruby, (thick - 0.52) / 0.48)
                             }
-                            // Subtle dark wet meniscus line right along contact rim
-                            if edge_ring > 0.35 {
-                                fluid_c = scale_rgba(fluid_c, 0.80)
+                            if edge_ring > 0.28 {
+                                fluid_c = scale_rgba(fluid_c, 0.84)
                             }
-                            let nx: f32 = -(b_dx * 2.2 + rip_x * 2.4 + splat2 * 0.45)
-                            let nz: f32 = -(b_dz * 2.2 + rip_z * 2.4 + splat1 * 0.40)
+                            // Pure depth-gradient meniscus normals -> clean glossy wet sheen along curved edges!
+                            let nx: f32 = -b_dx * 3.2
+                            let nz: f32 = -b_dz * 3.2
                             let ny: f32 = 1.0
                             let inv_n: f32 = 1.0 / sqrt_f32(nx * nx + ny * ny + nz * nz)
                             let nnx: f32 = nx * inv_n
                             let nny: f32 = ny * inv_n
                             let nnz: f32 = nz * inv_n
-                            // Wet liquid directional shading + crisp curved-ripple sun gleam (glossy fluid, zero milky blotches!)
                             let wet_dir: f32 = clamp_f32(nnx * -0.45 + nny * 0.74 + nnz * -0.45, 0.0, 1.0)
-                            let shaded: u32 = scale_rgba(fluid_c, 0.84 + wet_dir * 0.26)
+                            let shaded: u32 = scale_rgba(fluid_c, 0.88 + wet_dir * 0.22)
                             let ndh: f32 = max_f32(0.0, nnx * -0.52 + nny * 0.68 + nnz * -0.50)
                             let s2: f32 = ndh * ndh
                             let s4: f32 = s2 * s2
                             let s12: f32 = s4 * s4 * s4
-                            if s12 > 0.22 {
-                                shaded = lerp_rgba(shaded, pack_rgba(255, 184, 194), clamp_f32((s12 - 0.22) * 0.72, 0.0, 0.42))
+                            if s12 > 0.16 {
+                                shaded = lerp_rgba(shaded, pack_rgba(255, 226, 232), clamp_f32((s12 - 0.16) * 0.90, 0.0, 0.62))
                             }
-                            let alpha: f32 = cov * (0.76 + thick * 0.20)
-                            col = lerp_rgba(col, shaded, alpha)
+                            // Luminance-preserving crimson glazing: keeps pavers/crosswalks/grass-stripes crisp underneath
+                            // while staying 100% vivid glossy ruby-red (NEVER muddy brown over green grass!)
+                            let bg_r: f32 = (col & 255).to_f32()
+                            let bg_g: f32 = ((col >> 8) & 255).to_f32()
+                            let bg_b: f32 = ((col >> 16) & 255).to_f32()
+                            let bg_luma: f32 = clamp_f32((bg_r * 0.30 + bg_g * 0.59 + bg_b * 0.11) / 185.0, 0.42, 1.25)
+                            let glazed: u32 = scale_rgba(shaded, 0.58 + bg_luma * 0.42)
+                            let alpha: f32 = cov * (0.62 + thick * 0.24)
+                            col = lerp_rgba(col, glazed, alpha)
                         }
                     }
                 }
@@ -595,19 +596,26 @@ pub fn render_frame(
                 let c1: u32 = std.f32.to_bits(bldgs[b + BF_COL1])
                 let c2: u32 = std.f32.to_bits(bldgs[b + BF_COL2])
                 let spag: f32 = if st == ES_PULLING { bldgs[b + BF_SWALLOW_T] } else { 0.0 }
-                // Camera-corridor cutaway: if any tall building/cliff top sits right in front of the camera lens,
-                // skip it cleanly so foreground walls NEVER blind the player!
-                if oz > cam_tz + 4.0 && kind <= BK_CRUST {
-                    let (_, _, top_cz) = to_cam_space(ox, oy + full_bh, oz, cam_x, cam_y, cam_z)
-                    if top_cz < cam_dist * 0.48 {
+                // Clean south camera-corridor cutaway: never let foreground roofs block the bottom 25-30% of the viewport or cover the hole!
+                if !is_title && kind <= BK_CRUST && oz > hz + hr * 0.28 {
+                    let (_, top_cy, top_cz) = to_cam_space(ox, oy + full_bh, oz, cam_x, cam_y, cam_z)
+                    let (_, mid_cy, mid_cz) = to_cam_space(ox, oy + full_bh * 0.35, oz, cam_x, cam_y, cam_z)
+                    let sy_mid: f32 = if mid_cz > 0.8 { FB_H.to_f32() * 0.5 - mid_cy * (CAM_FOCAL / mid_cz) } else { FB_H.to_f32() }
+                    let sy_top: f32 = if top_cz > 0.8 { FB_H.to_f32() * 0.5 - top_cy * (CAM_FOCAL / top_cz) } else { FB_H.to_f32() }
+                    if top_cz < cam_dist * 0.64 || (top_cz < cam_dist * 0.90 && (sy_mid > FB_H.to_f32() * 0.56 || sy_top > FB_H.to_f32() * 0.58)) {
                         bi += 1
                         continue
                     }
                 }
-                let bh: f32 = if spag > 0.30 && kind <= BK_SKYSCRAPER {
-                    full_bh * clamp_f32(1.0 - (spag - 0.30) * 0.92, 0.24, 1.0)
+                // Progressive collapse & sink when buildings are being torn apart (no rigid upright tower sitting under hovering chunks!)
+                let bh: f32 = if spag > 0.08 && kind <= BK_SKYSCRAPER {
+                    full_bh * clamp_f32(1.0 - (spag - 0.08) * 0.86, 0.20, 1.0)
                 } else {
                     full_bh
+                }
+                if spag > 0.08 && kind <= BK_SKYSCRAPER {
+                    let sink_t: f32 = (spag - 0.08) / 0.92
+                    oy -= sink_t * sink_t * min_f32(full_bh * 0.42, 14.0)
                 }
                 if spag > 0.01 && kind <= BK_SKYSCRAPER {
                     let sh_amp: f32 = (0.18 + spag * 0.45) * min_f32(1.8, bw * 0.08)
@@ -856,11 +864,21 @@ pub fn render_frame(
                     draw_box_3d(mut fb_raw, mut zbuf, mut state, ox, 0.96, oz, 0.07, 0.07, 0.07, 1.0, 0.0, pack_rgba(222, 186, 86), pack_rgba(222, 186, 86), fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag, 1, false)
                     draw_limb_4(mut fb_raw, mut zbuf, mut state, ox - 0.32, 0.56, oz, ox + 0.32, 0.56, oz, 0.08, 0.08, pack_rgba(222, 186, 86), fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag)
                 } else if kind == PRK_LAMP {
-                    // Fluted iron post + curved gooseneck bracket + brass hood + glowing warm globe
-                    draw_frustum_6(mut fb_raw, mut zbuf, mut state, ox, 0.0, oz, 0.18, 0.18, ox, 3.2, oz, 0.08, 0.08, 1.0, 0.0, pack_rgba(44, 52, 64), false, false, fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag)
-                    draw_limb_4(mut fb_raw, mut zbuf, mut state, ox, 3.15, oz, ox + 0.48, 3.55, oz, 0.06, 0.05, pack_rgba(44, 52, 64), fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag)
-                    draw_cone_3d(mut fb_raw, mut zbuf, mut state, ox + 0.48, 3.38, oz, ox + 0.48, 3.62, oz, 0.28, pack_rgba(186, 154, 88), fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag)
-                    draw_lowpoly_sphere_3d(mut fb_raw, mut zbuf, mut state, ox + 0.48, 3.22, oz, 0.24, 0.24, 0.24, pack_rgba(255, 246, 188), fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag)
+                    // Fluted iron post + curved gooseneck bracket + brass hood + glowing warm globe (visibly bends toward black hole!)
+                    let ldx: f32 = hx - ox
+                    let ldz: f32 = hz - oz
+                    let ld: f32 = sqrt_f32(ldx * ldx + ldz * ldz) + 0.01
+                    let lean_k: f32 = if !is_title && ld < hr * 6.5 {
+                        let lk: f32 = 1.0 - ld / (hr * 6.5)
+                        lk * lk * 1.55 + spag * 1.15
+                    } else { spag * 1.15 }
+                    let tx_l: f32 = ox + (ldx / ld) * lean_k
+                    let tz_l: f32 = oz + (ldz / ld) * lean_k
+                    let ty_l: f32 = max_f32(1.6, 3.2 - lean_k * 0.42)
+                    draw_frustum_6(mut fb_raw, mut zbuf, mut state, ox, 0.0, oz, 0.18, 0.18, tx_l, ty_l, tz_l, 0.08, 0.08, 1.0, 0.0, pack_rgba(44, 52, 64), false, false, fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag)
+                    draw_limb_4(mut fb_raw, mut zbuf, mut state, tx_l, ty_l - 0.05, tz_l, tx_l + 0.48, ty_l + 0.35, tz_l, 0.06, 0.05, pack_rgba(44, 52, 64), fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag)
+                    draw_cone_3d(mut fb_raw, mut zbuf, mut state, tx_l + 0.48, ty_l + 0.18, tz_l, tx_l + 0.48, ty_l + 0.42, tz_l, 0.28, pack_rgba(186, 154, 88), fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag)
+                    draw_lowpoly_sphere_3d(mut fb_raw, mut zbuf, mut state, tx_l + 0.48, ty_l + 0.02, tz_l, 0.24, 0.24, 0.24, pack_rgba(255, 246, 188), fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag)
                 } else if kind == PRK_TRAFFIC_LIGHT {
                     // Cantilever mast arm reaching over crosswalk + 3-lens signal head!
                     draw_frustum_6(mut fb_raw, mut zbuf, mut state, ox, 0.0, oz, 0.18, 0.18, ox, 4.35, oz, 0.11, 0.11, 1.0, 0.0, pack_rgba(48, 54, 64), true, false, fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag)
@@ -1013,8 +1031,11 @@ pub fn render_frame(
             let cy_c: f32 = chunks[b + CHF_Y]
             let cz_c: f32 = chunks[b + CHF_Z]
             if cx_c >= vis_x0 - 8.0 && cx_c <= vis_x1 + 8.0 && cz_c >= vis_z0 - 8.0 && cz_c <= vis_z1 + 8.0 {
-                let (_, _, ch_cz) = to_cam_space(cx_c, cy_c, cz_c, cam_x, cam_y, cam_z)
-                if ch_cz > max_f32(6.0, cam_dist * 0.16) {
+                let (_, ch_cy, ch_cz) = to_cam_space(cx_c, cy_c, cz_c, cam_x, cam_y, cam_z)
+                let min_ch_cz: f32 = if cam_dist > 45.0 { cam_dist * 0.60 } else { max_f32(7.0, cam_dist * 0.26) }
+                let sy_ch: f32 = if ch_cz > 0.8 { FB_H.to_f32() * 0.5 - ch_cy * (CAM_FOCAL / ch_cz) } else { FB_H.to_f32() }
+                let fg_block: bool = cam_dist > 45.0 && ch_cz < cam_dist * 0.86 && sy_ch > FB_H.to_f32() * 0.72
+                if ch_cz > min_ch_cz && !fg_block {
                     let d_ch: f32 = sqrt_f32((hx - cx_c) * (hx - cx_c) + (hz - cz_c) * (hz - cz_c))
                     let spag_c: f32 = clamp_f32(1.0 - d_ch / max_f32(1.5, hr * 2.2), 0.0, 0.85)
                     draw_chunk_3d(
@@ -1065,10 +1086,7 @@ pub fn render_frame(
                     if sx >= -16 && sx < (w_i6 + 16) && sy >= -16 && sy < (h_i6 + 16) {
                         let col: u32 = p_col[di]
                         if mk == PK_ACCRETION {
-                            if sx >= 0 && sx < w_i6 && sy >= 0 && sy < h_i6 {
-                                let pidx: u64 = sy.to_u64() * FB_W + sx.to_u64()
-                                if cz < zbuf[pidx] + 4.5 { fb_raw[pidx] = add_glow_rgba(fb_raw[pidx], col, 0.72) }
-                            }
+                            // Suppressed 1px speckle dust so black-hole rim stays razor-clean & Donut-County crisp!
                         } else if mk == PK_BLOOD_BURST || mk == PK_BLOOD_STREAM || mk == PK_FOAM || mk == PK_INTESTINE {
                             // Velocity-stretched smooth cubic metaball splat (2 overlapping stamps along flow velocity!)
                             // so jets fuse into silky, continuous, glossy bright-red liquid streams & splashes!
@@ -1115,7 +1133,7 @@ pub fn render_frame(
                                         let q: f32 = (dx_f * dx_f + dy2) * inv_r2
                                         if q < 1.0 {
                                             let pidx: u64 = row + px.to_u64()
-                                            if cz <= zbuf[pidx] + 0.85 {
+                                            if cz <= zbuf[pidx] + 0.14 {
                                                 let u: f32 = 1.0 - q
                                                 let add_d: u32 = (u * u * w_mul).to_u32()
                                                 let prev: u32 = fb[pidx]
@@ -1245,7 +1263,6 @@ pub fn render_frame(
     let r_h: f32 = clamp_f32(hr * h_inv_z * (1.0 + gulp * 0.14), 20.0, 112.0)
     let r_lens: f32 = r_h * (2.6 + chaos * 0.55)
     let r_lens2: f32 = r_lens * r_lens
-    let bend: f32 = r_h * r_h * (0.36 + chaos * 0.32 + gulp * 0.18)
     let r_wave: f32 = r_h * (1.12 + (1.4 - gulp) * 1.8)
     let void_c: u32 = pack_rgba(3, 1, 6)
     let inner_crimson: u32 = pack_rgba(148, 8, 34)
@@ -1278,48 +1295,41 @@ pub fn render_frame(
                     let ang: f32 = atan2_f32(dy_e, dx)
                     let wobble: f32 = 1.0 + 0.020 * sin_f32(ang * 3.0 - elapsed * 5.2) + 0.012 * cos_f32(ang * 5.0 + elapsed * 7.8) + 0.007 * sin_f32(ang * 7.0 - elapsed * 10.5) + gulp * 0.016 * sin_f32(ang * 3.0 - elapsed * 13.0)
                     let r_rim: f32 = r_h * wobble
+                    let occl_solid: bool = zbuf[idx] < hcz - hr * 0.42
                     if d < r_rim {
-                        // Deep recessed 3D event horizon with subtle inset bevel & swirling dark-crimson inner abyss!
-                        let rn: f32 = d / max_f32(1.0, r_rim)
-                        if rn > 0.72 {
-                            let swirl_v: f32 = 0.5 + 0.5 * sin_f32(ang * 4.0 + rn * 12.0 - elapsed * 9.5)
-                            let depth_t: f32 = (rn - 0.72) / 0.28
-                            let bevel_dir: f32 = clamp_f32(0.5 - 0.5 * sin_f32(ang + 0.75), 0.15, 1.0)
-                            fb[idx] = lerp_rgba(void_c, lerp_rgba(inner_violet, inner_crimson, swirl_v), depth_t * depth_t * (0.42 + 0.48 * bevel_dir))
-                        } else { fb[idx] = void_c }
-                    } else if d < r_rim * 1.28 {
-                        // Tone-mapped fiery Kerr accretion ring + 3D recessed ground lip (NEVER blows out to flat white!)
-                        let t: f32 = (d - r_rim) / (r_rim * 0.28)
-                        let doppler: f32 = 0.72 + 0.36 * cos_f32(ang - elapsed * 1.4)
-                        let arm: f32 = 0.55 + 0.45 * sin_f32(ang * 3.0 - elapsed * 7.2 - t * 5.5)
-                        let rim_lip: u32 = lerp_rgba(fb_raw[idx], pack_rgba(32, 18, 34), clamp_f32((1.0 - t) * 0.65, 0.0, 0.65))
-                        let fire_c: u32 = if t < 0.24 {
-                            lerp_rgba(ring_hot, ring_orange, t / 0.24)
-                        } else if t < 0.62 {
-                            lerp_rgba(ring_orange, ring_red, (t - 0.24) / 0.38)
+                        if occl_solid && hr < 3.0 {
+                            fb[idx] = fb_raw[idx]
                         } else {
-                            lerp_rgba(ring_red, pack_rgba(128, 12, 30), (t - 0.62) / 0.38)
+                            // Deep recessed 3D event horizon with subtle inset bevel & swirling dark-crimson inner abyss!
+                            let rn: f32 = d / max_f32(1.0, r_rim)
+                            if rn > 0.70 {
+                                let swirl_v: f32 = 0.5 + 0.5 * sin_f32(ang * 4.0 + rn * 12.0 - elapsed * 9.5)
+                                let depth_t: f32 = (rn - 0.70) / 0.30
+                                let bevel_dir: f32 = clamp_f32(0.5 - 0.5 * sin_f32(ang + 0.75), 0.15, 1.0)
+                                fb[idx] = lerp_rgba(void_c, lerp_rgba(inner_violet, inner_crimson, swirl_v), depth_t * depth_t * (0.45 + 0.45 * bevel_dir))
+                            } else { fb[idx] = void_c }
                         }
-                        let glow_k: f32 = clamp_f32((1.0 - t) * (0.52 + 0.42 * arm) * doppler * (0.62 + chaos * 0.32 + gulp * 0.18), 0.0, 0.92)
-                        fb[idx] = lerp_rgba(rim_lip, fire_c, glow_k)
+                    } else if occl_solid && hr < 3.5 {
+                        // Respect solid foreground obstacle depth (e.g. fountain stone base in park) — ZERO halo bleed!
+                        fb[idx] = fb_raw[idx]
                     } else {
-                        let edge_t: f32 = clamp_f32(1.0 - (d - r_rim * 1.28) / max_f32(1.0, r_lens - r_rim * 1.28), 0.0, 1.0)
-                        let falloff: f32 = edge_t * edge_t
-                        let defl: f32 = (bend / max_f32(r_h * 0.65, d - r_h * 0.35)) * falloff * 0.72
-                        let wave_add: f32 = 0.0
+                        // C1-continuous, seam-free subtle gravitational lens + recessed funnel bevel (ZERO circular cutout seam!)
+                        let s: f32 = clamp_f32((d - r_rim) / max_f32(1.0, r_lens - r_rim), 0.0, 1.0)
+                        let inv_s: f32 = 1.0 - s
+                        let bell: f32 = sin_f32(s * PI) * inv_s * inv_s
+                        let defl: f32 = r_h * (0.14 + chaos * 0.08 + gulp * 0.05) * bell
                         let wave_glow: f32 = 0.0
                         if gulp > 0.02 {
                             let wd: f32 = abs_f32(d - r_wave)
-                            if wd < r_h * 0.28 {
-                                let wt: f32 = 1.0 - wd / (r_h * 0.28)
-                                wave_add = wt * gulp * r_h * 0.12 * falloff
-                                wave_glow = wt * gulp * 0.36 * falloff
+                            if wd < r_h * 0.26 {
+                                let wt: f32 = 1.0 - wd / (r_h * 0.26)
+                                wave_glow = wt * gulp * 0.28 * inv_s
                             }
                         }
-                        let swirl_a: f32 = (0.14 + chaos * 0.16 + gulp * 0.08) * falloff
+                        let swirl_a: f32 = (0.06 + chaos * 0.07) * bell
                         let ca: f32 = cos_f32(swirl_a); let sa: f32 = sin_f32(swirl_a)
                         let rx_d: f32 = dx * ca - dy * sa; let ry_d: f32 = dx * sa + dy * ca
-                        let scale_g: f32 = max_f32(0.46, (d - defl - wave_add) / d)
+                        let scale_g: f32 = max_f32(0.82, (d - defl) / d)
                         let fx: f32 = clamp_f32(hsx + rx_d * scale_g, 0.0, (FB_W - 2).to_f32())
                         let fy: f32 = clamp_f32(hsy + ry_d * scale_g, 0.0, (FB_H - 2).to_f32())
                         let x0i: u64 = fx.to_u64()
@@ -1331,6 +1341,27 @@ pub fn render_frame(
                         let c_top: u32 = lerp_rgba(fb_raw[r0], fb_raw[r0 + 1], tx)
                         let c_bot: u32 = lerp_rgba(fb_raw[r1], fb_raw[r1 + 1], tx)
                         let out_c: u32 = lerp_rgba(c_top, c_bot, ty)
+
+                        // Smooth recessed shadow funnel lip + sleek inner crimson-gold horizon edge (seamless falloff!)
+                        let lip_w: f32 = r_rim * 0.30
+                        if d < r_rim + lip_w {
+                            let t: f32 = (d - r_rim) / lip_w
+                            let t_inv: f32 = 1.0 - t
+                            let lip_sh: f32 = t_inv * t_inv * 0.64
+                            out_c = lerp_rgba(out_c, pack_rgba(24, 14, 28), lip_sh)
+                            if t < 0.55 {
+                                let ft: f32 = t / 0.55
+                                let doppler: f32 = 0.78 + 0.28 * cos_f32(ang - elapsed * 1.4)
+                                let arm: f32 = 0.62 + 0.38 * sin_f32(ang * 3.0 - elapsed * 6.4 - ft * 4.0)
+                                let fire_c: u32 = if ft < 0.30 {
+                                    lerp_rgba(ring_hot, ring_orange, ft / 0.30)
+                                } else {
+                                    lerp_rgba(ring_orange, ring_red, (ft - 0.30) / 0.70)
+                                }
+                                let glow_k: f32 = clamp_f32((1.0 - ft) * (1.0 - ft) * arm * doppler * (0.58 + chaos * 0.28 + gulp * 0.14), 0.0, 0.86)
+                                out_c = lerp_rgba(out_c, fire_c, glow_k)
+                            }
+                        }
                         fb[idx] = if wave_glow > 0.01 { add_glow_rgba(out_c, ring_orange, wave_glow) } else { out_c }
                     }
                 }
