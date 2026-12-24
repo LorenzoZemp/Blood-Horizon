@@ -303,7 +303,8 @@ pub fn steer_crowd_around_obstacles(
         if props[b + PF_STATE].to_u32() == ES_INTACT {
             let px: f32 = props[b + PF_X]
             let pz: f32 = props[b + PF_Z]
-            let prad: f32 = props[b + PF_RADIUS]
+            let kind: u32 = props[b + PF_KIND].to_u32()
+            let prad: f32 = if kind == PRK_BENCH { props[b + PF_RADIUS] + 0.42 } else { props[b + PF_RADIUS] }
             let avoid_r: f32 = prad + 1.45
             let dx: f32 = ox - px
             let dz: f32 = oz - pz
@@ -390,11 +391,20 @@ pub fn resolve_crowd_obstacles(
     while pi < pr_cnt {
         let b: u64 = pi * PROP_STRIDE
         if props[b + PF_STATE].to_u32() == ES_INTACT {
+            let kind: u32 = props[b + PF_KIND].to_u32()
             let px: f32 = props[b + PF_X]
             let pz: f32 = props[b + PF_Z]
-            let prad: f32 = props[b + PF_RADIUS]
-            let (nxp, nzp, _, _, hit) = push_out_circle(x, z, agent_r, px, pz, prad * 0.92)
-            if hit { x = nxp; z = nzp }
+            if kind == PRK_BENCH {
+                let rot: f32 = props[b + PF_ROT]
+                let hw_b: f32 = if abs_f32(cos_f32(rot)) > 0.5 { 1.02 } else { 0.48 }
+                let hd_b: f32 = if abs_f32(cos_f32(rot)) > 0.5 { 0.48 } else { 1.02 }
+                let (nxp, nzp, _, _, hit) = push_out_aabb(x, z, agent_r + 0.08, px, pz, hw_b, hd_b)
+                if hit { x = nxp; z = nzp }
+            } else {
+                let prad: f32 = props[b + PF_RADIUS]
+                let (nxp, nzp, _, _, hit) = push_out_circle(x, z, agent_r, px, pz, prad * 0.94)
+                if hit { x = nxp; z = nzp }
+            }
         }
         pi += 1
     }

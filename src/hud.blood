@@ -221,6 +221,8 @@ priv fn glyph_sdf(c: u8, px: f32, py: f32, x0: f32, y0: f32, w: f32, h: f32) -> 
         min_f32(d, arc_sdf(px, py, xm, y1 - r9, r9, 0.0, PI - 0.35))
     } else if c == 46 { // .
         sqrt_f32((px - xm) * (px - xm) + (py - (y1 - h * 0.05)) * (py - (y1 - h * 0.05)))
+    } else if c == 44 { // ,
+        seg_sdf(px, py, xm + w * 0.08, y1 - h * 0.10, xm - w * 0.14, y1 + h * 0.14)
     } else if c == 58 { // :
         let d1: f32 = sqrt_f32((px - xm) * (px - xm) + (py - (y0 + h * 0.32)) * (py - (y0 + h * 0.32)))
         let d2: f32 = sqrt_f32((px - xm) * (px - xm) + (py - (y0 + h * 0.70)) * (py - (y0 + h * 0.70)))
@@ -274,7 +276,7 @@ priv fn draw_vec_char(mut fb: [u32], ch: u8, x: f32, y: f32, w: f32, h: f32, thi
 
 priv fn glyph_width(ch: u8, h: f32) -> f32 {
     let cw: f32 = h * 0.58
-    if ch == 46 || ch == 33 || ch == 58 { cw * 0.34 }
+    if ch == 46 || ch == 44 || ch == 33 || ch == 58 { cw * 0.34 }
     else if ch == 73 || ch == 49 { cw * 0.58 }
     else if ch == 77 || ch == 87 { cw * 1.12 }
     else { cw }
@@ -358,6 +360,43 @@ priv fn draw_vec_u32(mut fb: [u32], val: u32, x: f32, y: f32, h: f32, thick: f32
     cx
 }
 
+priv fn measure_vec_u32_comma(val: u32, h: f32, thick: f32) -> f32 {
+    let len: i32 = 0
+    let v: u32 = val
+    if v == 0 { len = 1 } else { while v > 0 && len < 10 { v = v / 10; len += 1 } }
+    let commas: i32 = if len > 3 { (len - 1) / 3 } else { 0 }
+    let cw: f32 = h * 0.56
+    let track: f32 = h * 0.24 + thick * 1.10
+    let com_w: f32 = h * 0.26
+    max_f32(0.0, len.to_f32() * (cw + track) + commas.to_f32() * (com_w + track * 0.5) - track)
+}
+
+priv fn draw_vec_u32_comma(mut fb: [u32], val: u32, x: f32, y: f32, h: f32, thick: f32, col: u32) -> f32 {
+    let digits: [u32; 10] = [0; 10]
+    let len: i32 = 0
+    let v: u32 = val
+    if v == 0 {
+        digits[0] = 0; len = 1
+    } else {
+        while v > 0 && len < 10 { digits[len.to_u64()] = v % 10; v = v / 10; len += 1 }
+    }
+    let cw: f32 = h * 0.56
+    let track: f32 = h * 0.24 + thick * 1.10
+    let cx: f32 = x
+    let i: i32 = len - 1
+    while i >= 0 {
+        let ch: u8 = (48 + digits[i.to_u64()]).to_u8()
+        draw_vec_char(mut fb, ch, cx, y, cw, h, thick, col, 1.0)
+        cx += cw + track
+        if i > 0 && (i % 3) == 0 {
+            draw_vec_char(mut fb, 44, cx - track * 0.55, y, h * 0.26, h, thick * 0.92, col, 1.0)
+            cx += h * 0.26 + track * 0.35
+        }
+        i -= 1
+    }
+    cx
+}
+
 pub fn draw_rect(mut fb: [u32], x: i32, y: i32, w: i32, h: i32, col: u32) {
     let x0: i32 = if x < 0 { 0 } else { x }
     let y0: i32 = if y < 0 { 0 } else { y }
@@ -414,7 +453,18 @@ priv fn draw_paper_card(
             let idx: u64 = row_off + px.to_u64()
             if dist <= 0.85 {
                 let cov: f32 = clamp_f32(0.85 - dist, 0.0, 1.0)
-                let col: u32 = if accent_col != 0 && fx < x.to_f32() + 7.0 { accent_col } else { bg_col }
+                let col: u32 = bg_col
+                if accent_col != 0 {
+                    // Sleek inset rounded crimson accent bar cleanly nestled inside the rounded card (never slicing the corner!)
+                    let ax: f32 = x.to_f32() + 10.5
+                    let ay0: f32 = y.to_f32() + 11.0
+                    let ay1: f32 = (y + h).to_f32() - 11.0
+                    let ad: f32 = seg_sdf(fx, fy, ax, ay0, ax, ay1)
+                    if ad < 2.9 {
+                        let acov: f32 = smoothstep_f32(2.9, 1.9, ad)
+                        col = lerp_rgba(bg_col, accent_col, acov)
+                    }
+                }
                 fb[idx] = lerp_rgba(fb[idx], col, alpha * cov)
             } else {
                 let sx_q: f32 = clamp_f32(fx - sh_off_x, cx0, cx1)
@@ -547,36 +597,33 @@ pub fn draw_hud(mut fb: [u32], state: [f32], hsx: f32, hsy: f32, r_h: f32) {
 
     // === ACTIVE GAMEPLAY: SNUG AUTO-FITTED EDITORIAL WARM-CREAM HUD ===
     let radius: f32 = state[ST_RADIUS]
-    let r_hud: f32 = clamp_f32(r_h * 1.38, 32.0, 158.0)
-    let prog: f32 = clamp_f32(radius / R_CORE_UNLOCK, 0.0, 1.0)
-    if radius < 16.0 && radius > 1.1 {
-        draw_orbital_arc(mut fb, hsx, hsy, r_hud, 0.65, PI + 0.35, 2.2, paper, 0.34)
-        draw_orbital_arc(mut fb, hsx, hsy, r_hud, PI + 0.35, PI + 0.35 - (PI - 0.30) * prog, 2.6, crimson, 0.80)
-    }
+    let _ = hsx
+    let _ = hsy
+    let _ = r_h
 
-    // Auto-fitted Top-Left Size + Score Card (zero awkward dead-space on right!)
+    // Auto-fitted Top-Left Size + Comma-Formatted Score Card
     let score_u: u32 = state[ST_SCORE].to_u32()
-    let score_line_w: f32 = measure_vec_str("SCORE", 10.0, 1.0) + 9.0 + measure_vec_u32(score_u, 10.0, 1.05, 1)
+    let score_line_w: f32 = measure_vec_str("SCORE", 10.0, 1.0) + 9.0 + measure_vec_u32_comma(score_u, 10.0, 1.05)
     let size_line_w: f32 = if radius < 100.0 {
         let m_int: u32 = radius.to_u32()
         measure_vec_u32(m_int, 21.0, 2.1, 1) + 12.0 + measure_vec_u32(0, 21.0, 2.1, 1) + 18.0
     } else {
         measure_vec_str("PLANET", 19.0, 2.0)
     }
-    let tl_w: i32 = clamp_f32(max_f32(score_line_w, size_line_w) + 38.0, 114.0, 196.0).to_i32()
+    let tl_w: i32 = clamp_f32(max_f32(score_line_w, size_line_w) + 42.0, 118.0, 210.0).to_i32()
     draw_paper_card(mut fb, 20, 18, tl_w, 60, 14, paper, crimson, 0.94)
     if radius < 100.0 {
         let m_int: u32 = radius.to_u32()
         let m_dec: u32 = ((radius - m_int.to_f32()) * 10.0).to_u32()
-        let cx: f32 = draw_vec_u32(mut fb, m_int, 38.0, 27.0, 21.0, 2.1, ink, 0, 1)
+        let cx: f32 = draw_vec_u32(mut fb, m_int, 40.0, 27.0, 21.0, 2.1, ink, 0, 1)
         let cx_d: f32 = draw_vec_str(mut fb, ".", cx - 3.0, 27.0, 21.0, 2.1, ink, 0)
         let cx2: f32 = draw_vec_u32(mut fb, m_dec, cx_d - 2.0, 27.0, 21.0, 2.1, ink, 0, 1)
         let _ = draw_vec_str(mut fb, "M", cx2 + 1.0, 34.0, 14.0, 1.6, crimson, 0)
     } else {
-        let _ = draw_vec_str(mut fb, "PLANET", 38.0, 29.0, 19.0, 2.0, crimson, 0)
+        let _ = draw_vec_str(mut fb, "PLANET", 40.0, 29.0, 19.0, 2.0, crimson, 0)
     }
-    let sc_x: f32 = draw_vec_str(mut fb, "SCORE", 38.0, 57.0, 10.0, 1.0, muted_ink, 0)
-    let _ = draw_vec_u32(mut fb, score_u, sc_x + 4.0, 57.0, 10.0, 1.05, ink, 0, 1)
+    let sc_x: f32 = draw_vec_str(mut fb, "SCORE", 40.0, 57.0, 10.0, 1.0, muted_ink, 0)
+    let _ = draw_vec_u32_comma(mut fb, score_u, sc_x + 4.0, 57.0, 10.0, 1.05, ink)
 
     // Auto-fitted Top-Right Combo Card (snugly centered around X<mult> + matching decay bar!)
     let mult: u32 = state[ST_MULT].to_u32()
