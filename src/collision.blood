@@ -186,7 +186,9 @@ pub fn resolve_hole_obstacles(
             if prad >= edible_cut {
                 let ox: f32 = props[b + PF_X]
                 let oz: f32 = props[b + PF_Z]
-                let (nxp, nzp, nx, nz, hit) = push_out_circle(hx, hz, hole_r * 0.88, ox, oz, prad * 0.85)
+                let pkind: u32 = props[b + PF_KIND].to_u32()
+                let eff_prad: f32 = if pkind == PRK_FOUNTAIN { prad * 1.07 } else { prad * 0.88 }
+                let (nxp, nzp, nx, nz, hit) = push_out_circle(hx, hz, hole_r * 0.94, ox, oz, eff_prad)
                 if hit {
                     hx = nxp
                     hz = nzp
@@ -454,11 +456,11 @@ pub fn enforce_initial_crowd_clearance(
         crowd[b + CF_Z] = cz
         ci += 1
     }
-    // Second pass: fast O(K^2) personal-space separation over park/inner-city agents only (K <= 192 -> instant!)
-    let near_ids: [u64; 256] = [0; 256]
+    // Second pass: fast O(K^2) personal-space separation over ALL park pedestrians, geese, pigeons & dogs (K <= 384)!
+    let near_ids: [u64; 384] = [0; 384]
     let near_n: u64 = 0
     let ci2: u64 = 0
-    while ci2 < cr_cnt && near_n < 256 {
+    while ci2 < cr_cnt && near_n < 384 {
         let bi: u64 = ci2 * CROWD_STRIDE
         if abs_f32(crowd[bi + CF_X]) < 46.0 && abs_f32(crowd[bi + CF_Z]) < 46.0 {
             near_ids[near_n] = ci2

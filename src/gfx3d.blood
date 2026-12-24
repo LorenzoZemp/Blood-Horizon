@@ -174,8 +174,10 @@ pub fn draw_tri_world(
         let vert_in: f32 = clamp_f32((0.08 - my_t) / max_f32(0.95, hr_e * 0.28), 0.0, 1.0)
         let swallow_k: f32 = clamp_f32(max_f32(rad_in * h_damp, vert_in), 0.0, 0.94)
         if swallow_k > 0.02 {
-            let void_tint: u32 = if swallow_k < 0.32 { pack_rgba(68, 16, 94) } else { pack_rgba(4, 1, 9) }
-            col = lerp_rgba(col, void_tint, swallow_k)
+            // Crisp cosmic violet-crimson grazing rim-light right as wreckage crosses the event horizon, then pure abyssal swallow!
+            let void_tint: u32 = if swallow_k < 0.42 { pack_rgba(92, 22, 118) } else { pack_rgba(4, 1, 9) }
+            let rim_lift: f32 = if swallow_k > 0.14 && swallow_k < 0.56 { 0.72 } else { 1.0 }
+            col = lerp_rgba(col, void_tint, swallow_k * rim_lift)
         }
     }
 

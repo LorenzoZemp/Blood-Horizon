@@ -750,13 +750,13 @@ pub fn step_sim(
             }
             ci += 1
         }
-        // Keep title-screen parkgoers & geese cleanly separated (zero overlapping limbs on Shot 1!)
-        let t_ids: [u64; 192] = [0; 192]
+        // Keep ALL title-screen parkgoers, geese, pigeons & dogs cleanly separated (zero overlapping animals on Shot 1!)
+        let t_ids: [u64; 384] = [0; 384]
         let t_n: u64 = 0
         let tsi: u64 = 0
-        while tsi < cr_cnt && t_n < 192 {
+        while tsi < cr_cnt && t_n < 384 {
             let bi: u64 = tsi * CROWD_STRIDE
-            if abs_f32(crowd[bi + CF_X]) < 28.0 && abs_f32(crowd[bi + CF_Z]) < 28.0 {
+            if abs_f32(crowd[bi + CF_X]) < 32.0 && abs_f32(crowd[bi + CF_Z]) < 32.0 {
                 t_ids[t_n] = tsi
                 t_n += 1
             }
@@ -1076,10 +1076,8 @@ pub fn step_sim(
                         )
                         spawn_intestine_rope(mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, nx, oy + 0.85, nz, hx, hz, 14, elapsed * 8.0 + ci.to_f32())
                     } else {
-                        spawn_blood_stream_chain(
-                            mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, mut blood_grid,
-                            nx, oy + 0.55, nz, hx, hz, hr, 6, 0.55, 0.35, false,
-                        )
+                        // At building/skyscraper scale, deposit grounded crimson street smears (NO disconnected floating red twigs from invisible 2px peds!)
+                        splat_blood_grid(mut blood_grid, nx, nz, 0.34)
                     }
                     state[ST_SCORE] = state[ST_SCORE] + 35.0 * max_f32(1.0, state[ST_MULT])
                 }
@@ -1214,17 +1212,17 @@ pub fn step_sim(
         ci += 1
     }
 
-    // Fast O(K^2) local personal-space crowd separation over visible camera box (K <= 160 -> <0.05ms per frame!)
+    // Fast O(K^2) local personal-space crowd separation over ALL visible park/street agents including dogs & geese (K <= 384)!
     if state[ST_CAM_DIST] < 48.0 {
-        let vis_ids: [u64; 192] = [0; 192]
+        let vis_ids: [u64; 384] = [0; 384]
         let vis_n: u64 = 0
         let si: u64 = 0
-        while si < cr_cnt && vis_n < 192 {
+        while si < cr_cnt && vis_n < 384 {
             let bi: u64 = si * CROWD_STRIDE
             let sti: u32 = crowd[bi + CF_STATE].to_u32()
             if (sti == ES_INTACT || sti == ES_FLEEING)
-                && abs_f32(crowd[bi + CF_X] - cam_tx) < 26.0
-                && abs_f32(crowd[bi + CF_Z] - cam_tz) < 26.0 {
+                && abs_f32(crowd[bi + CF_X] - cam_tx) < 30.0
+                && abs_f32(crowd[bi + CF_Z] - cam_tz) < 30.0 {
                 vis_ids[vis_n] = si
                 vis_n += 1
             }
@@ -1382,7 +1380,13 @@ pub fn step_sim(
             let dx: f32 = hx - ox
             let dz: f32 = hz - oz
             let d: f32 = sqrt_f32(dx * dx + dz * dz) + 0.01
-            let pull_reach: f32 = if kind == PRK_LAMP || kind == PRK_HYDRANT || kind == PRK_BENCH { hr * 5.6 } else { hr * 4.2 }
+            let pull_reach: f32 = if hr > 5.0 {
+                min_f32(hr * 1.95, hr + 9.5)
+            } else if kind == PRK_LAMP || kind == PRK_HYDRANT || kind == PRK_BENCH {
+                hr * 4.2
+            } else {
+                hr * 3.6
+            }
             if rad < hr * 0.94 && d < pull_reach {
                 props[b + PF_STATE] = ES_PULLING.to_f32()
                 let old_t: f32 = props[b + PF_SWALLOW_T]
@@ -1427,9 +1431,8 @@ pub fn step_sim(
                             0.30, 0.30, 0.16, pack_rgba(42, 44, 52), pack_rgba(208, 214, 222), 150, false,
                         )
                     } else if kind == PRK_LAMP {
-                        // Snapped lamp post + golden glass lantern globe (CHK_GLASS so ZERO bloody red cap on lamps!)
-                        spawn_chunk(mut state, mut chunks, CHK_CAR_PART, ox, 1.4, oz, dir_x * 4.2, 4.4, dir_z * 4.2, 0.72, 0.08, 0.08, pack_rgba(48, 54, 66), pack_rgba(186, 154, 88), 140, false)
-                        spawn_chunk(mut state, mut chunks, CHK_GLASS, ox, 2.8, oz, dir_x * 4.6 + 1.0, 5.0, dir_z * 4.6, 0.24, 0.24, 0.24, pack_rgba(255, 246, 188), pack_rgba(186, 154, 88), 145, false)
+                        // Toppled golden lantern globe (zero ambiguous upright L-shaped iron poles sitting beside intact lamps!)
+                        spawn_chunk(mut state, mut chunks, CHK_GLASS, ox, 2.2, oz, dir_x * 4.8 + 1.0, 4.6, dir_z * 4.8, 0.24, 0.24, 0.24, pack_rgba(255, 246, 188), pack_rgba(186, 154, 88), 120, false)
                     } else if kind == PRK_TREE {
                         let ci_k: u32 = 0
                         while ci_k < 2 {
@@ -1545,8 +1548,10 @@ pub fn step_sim(
                         )
                         ri += 1
                     }
-                    // Crisp billowing concrete demolition dust clouds strictly around fracturing building bases!
-                    spawn_debris(mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, ox + dir_x * rad * 0.45, bh * 0.26, oz + dir_z * rad * 0.45, min_f32(rad * 0.42, 4.5), pack_rgba(236, 230, 218), pack_rgba(206, 204, 198), 22)
+                    // Crisp faceted low-poly demolition dust puffs around fracturing building bases!
+                    spawn_debris(mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, ox + dir_x * rad * 0.45, bh * 0.26, oz + dir_z * rad * 0.45, min_f32(rad * 0.36, 4.0), pack_rgba(242, 236, 224), pack_rgba(218, 214, 206), 14)
+                    // Tangentially curving orbital crimson stream strictly at the collapsing building base (never straight empty-road twigs!)
+                    spawn_blood_stream_chain(mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, mut blood_grid, ox + dir_x * rad * 0.62, 0.65, oz + dir_z * rad * 0.62, hx, hz, hr, 7, 0.65, 1.25, false)
                     // Extra glass window & concrete floor-slab cascade for skyscrapers (concrete buildings shed rubble & dust, NOT giant red roof paint!)
                     if kind >= BK_MIDRISE {
                         spawn_chunk(
