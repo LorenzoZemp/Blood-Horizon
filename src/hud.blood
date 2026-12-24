@@ -720,6 +720,10 @@ pub fn draw_hud(mut fb: [u32], state: [f32], hsx: f32, hsy: f32, r_h: f32) {
         if sb_eff >= 6 {
             draw_paper_card_ex(mut fb, (FB_W.to_i32() - sw_p) / 2, 18, sw_p, 42, 21, obsidian, 0, 1.0, crimson, 0.96)
             draw_vec_centered(mut fb, s_text, 31.0, 16.5, 1.75, hot_gold, 0)
+        } else if sb_eff >= 3 {
+            // Crisp crimson border bridges cream base HUD -> obsidian APOCALYPSE pill!
+            draw_paper_card_ex(mut fb, (FB_W.to_i32() - sw_p) / 2, 18, sw_p, 40, 20, paper, 0, 1.0, crimson, 0.95)
+            draw_vec_centered(mut fb, s_text, 30.0, 16.5, 1.75, crimson, 0)
         } else {
             draw_paper_card(mut fb, (FB_W.to_i32() - sw_p) / 2, 18, sw_p, 40, 20, paper, 0, 0.94)
             draw_vec_centered(mut fb, s_text, 30.0, 16.5, 1.75, crimson, 0)
