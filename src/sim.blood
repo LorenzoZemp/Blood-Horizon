@@ -172,9 +172,9 @@ priv fn splat_blood_grid(mut blood_grid: [f32], wx: f32, wz: f32, amount: f32) {
         let dx: i32 = -1
         while dx <= 1 {
             let d2: f32 = (dx * dx + dz * dz).to_f32()
-            let w: f32 = max_f32(0.0, 1.0 - d2 * 0.42)
+            let w: f32 = max_f32(0.0, 1.0 - d2 * 0.45)
             let idx: u64 = (gz + dz).to_u64() * BLOOD_W + (gx + dx).to_u64()
-            blood_grid[idx] = clamp_f32(blood_grid[idx] + amount * 0.24 * w, 0.0, 2.2)
+            blood_grid[idx] = clamp_f32(blood_grid[idx] + amount * 0.18 * w, 0.0, 2.0)
             dx += 1
         }
         dz += 1
@@ -718,9 +718,12 @@ pub fn step_sim(
     if phase == PHASE_TITLE {
         state[ST_ELAPSED] = state[ST_ELAPSED] + dt
         let a: f32 = state[ST_ELAPSED] * 0.14
-        let _ = advance_state_spring(mut state, ST_CAM_X, ST_CAM_VX, cos_f32(a) * 3.5, motion.CAMERA.enter, dt, 0.005)
-        let _ = advance_state_spring(mut state, ST_CAM_Z, ST_CAM_VZ, 6.5 + sin_f32(a) * 2.5, motion.CAMERA.enter, dt, 0.005)
-        let _ = advance_state_spring(mut state, ST_CAM_DIST, ST_CAM_VDIST, 20.5, motion.CAMERA.enter, dt, 0.005)
+        // Frame camera slightly south so the central fountain sits proudly BELOW the top title banner!
+        let _ = advance_state_spring(mut state, ST_CAM_X, ST_CAM_VX, cos_f32(a) * 2.2, motion.CAMERA.enter, dt, 0.005)
+        let _ = advance_state_spring(mut state, ST_CAM_Z, ST_CAM_VZ, 2.2 + sin_f32(a) * 1.4, motion.CAMERA.enter, dt, 0.005)
+        let _ = advance_state_spring(mut state, ST_CAM_DIST, ST_CAM_VDIST, 22.0, motion.CAMERA.enter, dt, 0.005)
+        let th_x: f32 = state[ST_HX]
+        let th_z: f32 = state[ST_HZ]
         let ci: u64 = 0
         while ci < cr_cnt {
             let b: u64 = ci * CROWD_STRIDE
@@ -732,15 +735,17 @@ pub fn step_sim(
                 let ang_n: f32 = n_gen.simplex2(ox * 0.07 + ci.to_f32() * 0.31, oz * 0.07 + state[ST_ELAPSED] * 0.22).value * TAU
                 let want_x: f32 = cos_f32(ang_n)
                 let want_z: f32 = sin_f32(ang_n)
-                let (dx_w, dz_w) = steer_crowd_around_obstacles(ox, oz, want_x, want_z, 0.0, 7.5, false, bldgs, bl_cnt, vehs, vh_cnt, props, pr_cnt)
+                let (dx_w, dz_w) = steer_crowd_around_obstacles(ox, oz, want_x, want_z, th_x, th_z, false, bldgs, bl_cnt, vehs, vh_cnt, props, pr_cnt)
                 let kind: u32 = crowd[b + CF_KIND].to_u32()
                 let spd_w: f32 = if kind == CK_GOOSE { 1.35 } else { 0.95 }
                 crowd[b + CF_VX] = dx_w
                 crowd[b + CF_VZ] = dz_w
                 let nx: f32 = clamp_f32(ox + dx_w * spd_w * dt, -34.0, 34.0)
                 let nz: f32 = clamp_f32(oz + dz_w * spd_w * dt, -34.0, 34.0)
+                // Keep title-screen parkgoers cleanly outside the black hole lens ring (zero warped glitch sprites!)
+                let (nx2, nz2, _, _, _) = push_out_circle(nx, nz, 0.5, th_x, th_z, 3.6)
                 let agent_r: f32 = if kind == CK_PED { 0.50 } else { 0.38 }
-                let (rx_p, rz_p) = resolve_crowd_obstacles(nx, nz, agent_r, bldgs, bl_cnt, vehs, vh_cnt, props, pr_cnt)
+                let (rx_p, rz_p) = resolve_crowd_obstacles(nx2, nz2, agent_r, bldgs, bl_cnt, vehs, vh_cnt, props, pr_cnt)
                 crowd[b + CF_X] = rx_p
                 crowd[b + CF_Z] = rz_p
             }
@@ -905,7 +910,7 @@ pub fn step_sim(
 
     // Juicy spring camera (`pkg/motion`) + organic procedural wiggle shake (`pkg/noise`)!
     let slowmo_zoom_punch: f32 = if time_scale < 0.85 { (1.0 - time_scale) * 2.2 } else { 0.0 }
-    let target_dist: f32 = max_f32(12.5, 13.5 + hr * 4.4 - slowmo_zoom_punch)
+    let target_dist: f32 = max_f32(12.5, 13.5 + hr * 4.85 - slowmo_zoom_punch)
     let cam_follow_s: motion.Spring = motion.Spring { duration: 0.42, bounce: 0.06 }
     let cam_zoom_s: motion.Spring = motion.Spring { duration: 0.90, bounce: 0.14 }
     let _ = advance_state_spring(mut state, ST_CAM_DIST, ST_CAM_VDIST, target_dist, cam_zoom_s, dt, 0.005)
@@ -1005,6 +1010,7 @@ pub fn step_sim(
                         mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, mut blood_grid,
                         nx, oy + 1.1, nz, hx, hz, hr, 14, 1.35, 0.65, true,
                     )
+                    state[ST_SCORE] = state[ST_SCORE] + 25.0 * max_f32(1.0, state[ST_MULT])
                     state[ST_SHAKE_MAG] = max_f32(state[ST_SHAKE_MAG], 0.22)
                 }
                 if old_t < 0.52 && new_t >= 0.52 {
@@ -1019,6 +1025,7 @@ pub fn step_sim(
                         mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, mut blood_grid,
                         nx, oy + 0.9, nz, hx, hz, hr, 16, 1.65, -0.75, true,
                     )
+                    state[ST_SCORE] = state[ST_SCORE] + 35.0 * max_f32(1.0, state[ST_MULT])
                     spawn_intestine_rope(mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, nx, oy + 0.85, nz, hx, hz, 18, elapsed * 8.0 + ci.to_f32())
                 }
                 if old_t < 0.74 && new_t >= 0.74 {
@@ -1033,6 +1040,7 @@ pub fn step_sim(
                         mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, mut blood_grid,
                         nx, oy + 1.35, nz, hx, hz, hr, 18, 1.95, 0.45, true,
                     )
+                    state[ST_SCORE] = state[ST_SCORE] + 50.0 * max_f32(1.0, state[ST_MULT])
                 }
 
                 // Continuous fluid blood streams pouring from active wounds while being torn apart!
@@ -1205,28 +1213,29 @@ pub fn step_sim(
                 )
                 state[ST_SHAKE_MAG] = max_f32(state[ST_SHAKE_MAG], 0.55)
             }
-            // Stage 2 (0.48): Rip roof, doors & windshield glass off + passenger blood streams erupt!
+            // Stage 2 (0.48): Rip chunky car roof, painted doors & hood off + passenger blood streams!
             if old_t < 0.48 && new_t >= 0.48 {
                 spawn_chunk(
                     mut state, mut chunks, CHK_CAR_PART,
-                    ox, oy + 1.65, oz, dir_x * 5.0 + tang_x * 2.5, 6.8, dir_z * 5.0 + tang_z * 2.5,
-                    1.15, 0.14, 0.85, col, pack_rgba(72, 24, 28), 210, true,
+                    ox, oy + 1.65, oz, dir_x * 4.8 + tang_x * 2.5, 6.8, dir_z * 4.8 + tang_z * 2.5,
+                    1.25, 0.16, 0.92, col, pack_rgba(52, 56, 66), 210, true,
                 )
-                let gi: u32 = 0
-                while gi < 3 {
-                    let ga: f32 = state_rand(mut state) * TAU
-                    spawn_chunk(
-                        mut state, mut chunks, CHK_GLASS,
-                        ox + cos_f32(ga) * 0.9, oy + 1.4, oz + sin_f32(ga) * 0.9,
-                        cos_f32(ga) * 5.5 + dir_x * 3.5, 6.0 + state_rand(mut state) * 2.5, sin_f32(ga) * 5.5 + dir_z * 3.5,
-                        0.55, 0.08, 0.45, pack_rgba(164, 234, 255), pack_rgba(228, 248, 255), 170, false,
-                    )
-                    gi += 1
-                }
+                spawn_chunk(
+                    mut state, mut chunks, CHK_CAR_PART,
+                    ox - tang_x * 0.9, oy + 1.0, oz - tang_z * 0.9, dir_x * 3.8 - tang_x * 3.4, 5.8, dir_z * 3.8 - tang_z * 3.4,
+                    0.95, 0.55, 0.14, col, pack_rgba(44, 48, 56), 200, false,
+                )
+                spawn_chunk(
+                    mut state, mut chunks, CHK_GLASS,
+                    ox + dir_x * 0.8, oy + 1.4, oz + dir_z * 0.8,
+                    dir_x * 5.2 + tang_x * 2.0, 6.2, dir_z * 5.2 + tang_z * 2.0,
+                    0.75, 0.08, 0.55, pack_rgba(156, 226, 250), pack_rgba(218, 244, 255), 170, false,
+                )
                 // Passenger torn out in arterial blood streams!
-                spawn_blood_stream_chain(mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, mut blood_grid, ox, oy + 1.3, oz, hx, hz, hr, 18, 2.2, 0.75, true)
-                spawn_blood_stream_chain(mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, mut blood_grid, ox, oy + 1.2, oz, hx, hz, hr, 16, 1.9, -0.75, true)
-                spawn_chunk(mut state, mut chunks, CHK_TORSO, ox, oy + 1.4, oz, dir_x * 5.5, 6.5, dir_z * 5.5, 0.26, 0.30, 0.22, pack_rgba(224, 98, 86), pack_rgba(186, 12, 24), 190, true)
+                spawn_blood_stream_chain(mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, mut blood_grid, ox, oy + 1.3, oz, hx, hz, hr, 14, 2.0, 0.70, true)
+                spawn_blood_stream_chain(mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, mut blood_grid, ox, oy + 1.2, oz, hx, hz, hr, 12, 1.7, -0.70, true)
+                spawn_chunk(mut state, mut chunks, CHK_TORSO, ox, oy + 1.4, oz, dir_x * 5.2, 6.4, dir_z * 5.2, 0.28, 0.32, 0.24, pack_rgba(224, 98, 86), pack_rgba(186, 12, 24), 190, true)
+                state[ST_SCORE] = state[ST_SCORE] + 120.0 * max_f32(1.0, state[ST_MULT])
                 state[ST_SHAKE_MAG] = max_f32(state[ST_SHAKE_MAG], 0.75)
             }
             // Stage 3 (0.72): Chassis shears in half!
@@ -1235,10 +1244,10 @@ pub fn step_sim(
                     mut state, mut chunks, CHK_CAR_PART,
                     ox - dir_x * 1.1, oy + 0.95, oz - dir_z * 1.1,
                     dir_x * 4.5 - tang_x * 3.8, 6.2, dir_z * 4.5 - tang_z * 3.8,
-                    1.15, 0.45, 0.95, col, pack_rgba(128, 18, 28), 200, true,
+                    1.28, 0.48, 1.02, col, pack_rgba(64, 58, 66), 200, true,
                 )
-                spawn_blood_stream_chain(mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, mut blood_grid, ox, oy + 1.1, oz, hx, hz, hr, 16, 1.8, 0.35, true)
-                spawn_debris(mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, ox, oy + 1.0, oz, rad * 0.7, pack_rgba(255, 198, 72), pack_rgba(168, 236, 255), 24)
+                spawn_blood_stream_chain(mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, mut blood_grid, ox, oy + 1.1, oz, hx, hz, hr, 12, 1.7, 0.35, true)
+                spawn_debris(mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, ox, oy + 1.0, oz, rad * 0.5, col, pack_rgba(148, 224, 255), 6)
             }
             if ((frame_u + vi2.to_u32()) % 18) == 0 && new_t > 0.35 {
                 spawn_blood_stream_chain(mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, mut blood_grid, ox, oy + 1.0, oz, hx, hz, hr, 10, 1.5, 0.55, false)
@@ -1246,10 +1255,10 @@ pub fn step_sim(
             if (new_t >= 0.92 && d < hr * 1.05) || (new_t >= 0.75 && d < hr * 0.55) {
                 vehs[b + VF_STATE] = ES_SWALLOWED.to_f32()
                 record_swallow(mut state, mut swallow_log, 4, col, rad, 0.080, if kind == VK_BUS { 5.0 } else { 4.0 })
-                spawn_blood_and_foam(mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, mut blood_grid, ox, 1.2, oz, rad, 120, 48)
-                spawn_debris(mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, ox, 1.0, oz, rad, col, pack_rgba(148, 224, 255), 85)
-                spawn_intestine_rope(mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, ox, 1.2, oz, hx, hz, 24, elapsed * 6.0)
-                spawn_accretion_burst(mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, col, 120)
+                spawn_blood_and_foam(mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, mut blood_grid, ox, 1.2, oz, rad, 84, 0)
+                spawn_debris(mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, ox, 1.0, oz, rad, col, pack_rgba(148, 224, 255), 14)
+                spawn_intestine_rope(mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, ox, 1.2, oz, hx, hz, 16, elapsed * 6.0)
+                spawn_accretion_burst(mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, col, 65)
                 if kind == VK_BUS { trigger_destruction_slowmo(mut state, 0.30, 0.20, 0.48, 0.42) }
             }
         }
@@ -1426,9 +1435,9 @@ pub fn step_sim(
                         )
                         fi += 1
                     }
-                    spawn_debris(mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, ox, bh * 0.35, oz, rad, c1, c2, 260)
-                    spawn_blood_and_foam(mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, mut blood_grid, ox, 3.5, oz, rad, 180, 72)
-                    spawn_accretion_burst(mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, c2, 320)
+                    spawn_debris(mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, ox, bh * 0.35, oz, rad, c1, c2, 48)
+                    spawn_blood_and_foam(mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, mut blood_grid, ox, 3.5, oz, rad, 96, 0)
+                    spawn_accretion_burst(mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, c2, 90)
                     trigger_destruction_slowmo(mut state, 0.24, 0.24, 0.55, 0.55)
                 }
             }

@@ -22,17 +22,17 @@ pub fn warp_spaghetti(
     let dz: f32 = hz - wz
     let d: f32 = sqrt_f32(dx * dx + dz * dz) + 0.05
     let inv_d: f32 = 1.0 / d
-    let pull_t: f32 = clamp_f32(spag * (0.28 + 1.15 / (0.65 + d / max_f32(1.0, hr * 1.4))), 0.0, 0.94)
-    let swirl: f32 = pull_t * pull_t * 1.85
+    let pull_t: f32 = clamp_f32(spag * (0.22 + 0.92 / (0.75 + d / max_f32(1.0, hr * 1.5))), 0.0, 0.78)
+    let swirl: f32 = pull_t * pull_t * 1.35
     let cs: f32 = cos_f32(swirl)
     let sn: f32 = sin_f32(swirl)
     let rx: f32 = dx * cs - dz * sn
     let rz: f32 = dx * sn + dz * cs
-    // Lean top vertices dramatically harder toward the hole like stretched taffy!
-    let h_lean: f32 = clamp_f32(1.0 + max_f32(0.0, wy) * 0.065 * spag, 1.0, 2.2)
-    let nx: f32 = wx + rx * pull_t * 0.86 * h_lean * 0.62
-    let nz: f32 = wz + rz * pull_t * 0.86 * h_lean * 0.62
-    let ny: f32 = wy * (1.0 - pull_t * 0.32) - pull_t * pull_t * (1.8 + hr * 0.25)
+    // Lean top vertices dramatically while preserving solid 3D architectural thickness (no paper-thin shells!)
+    let h_lean: f32 = clamp_f32(1.0 + max_f32(0.0, wy) * 0.032 * spag, 1.0, 1.75)
+    let nx: f32 = wx + rx * pull_t * 0.52 * h_lean
+    let nz: f32 = wz + rz * pull_t * 0.52 * h_lean
+    let ny: f32 = wy * (1.0 - pull_t * 0.24) - pull_t * pull_t * (1.4 + hr * 0.18)
     let _ = inv_d
     (nx, ny, nz)
 }
@@ -134,20 +134,20 @@ pub fn draw_tri_world(
         nx *= inv_n
         ny *= inv_n
         nz *= inv_n
-        let ndl: f32 = nx * 0.48 + ny * 0.78 + nz * 0.40
-        // Soft wrapped diffuse for Donut County / Untitled Goose Game readability
-        let diff: f32 = clamp_f32((ndl + 0.35) / 1.35, 0.0, 1.0)
-        let lit: f32 = 0.70 + diff * 0.44
+        // Cozy storybook diorama lighting: crisp warm golden sun + cool sky-blue shadow bounce!
+        let ndl: f32 = nx * -0.52 + ny * 0.74 + nz * -0.42
+        let diff: f32 = clamp_f32((ndl + 0.25) / 1.25, 0.0, 1.0)
+        let lit: f32 = 0.62 + diff * 0.56
         if ny < -0.25 {
-            lit *= 0.82
+            lit *= 0.78
         } else if ny > 0.65 {
-            lit *= 1.06
+            lit *= 1.08
         }
-        col = scale_rgba(base_col, clamp_f32(lit, 0.50, 1.24))
-        if ndl > 0.15 {
-            col = lerp_rgba(col, pack_rgba(255, 246, 224), (ndl - 0.15) * 0.14)
-        } else if ndl < 0.0 {
-            col = lerp_rgba(col, pack_rgba(132, 162, 212), clamp_f32(-ndl * 0.28, 0.0, 0.28))
+        col = scale_rgba(base_col, clamp_f32(lit, 0.48, 1.26))
+        if ndl > 0.20 {
+            col = lerp_rgba(col, pack_rgba(255, 244, 212), (ndl - 0.20) * 0.22)
+        } else if ndl < 0.05 {
+            col = lerp_rgba(col, pack_rgba(98, 134, 198), clamp_f32((0.05 - ndl) * 0.36, 0.0, 0.34))
         }
         let avg_z: f32 = (cz0 + cz1 + cz2) * 0.333333
         let fog_t: f32 = clamp_f32((avg_z - cam_dist * 1.15) / (cam_dist * 2.9), 0.0, 0.48)
@@ -681,10 +681,10 @@ pub fn draw_rock_island_3d(
         let (p1x, p1y, p1z) = warp_spaghetti(cx + cos_f32(a1) * r1_b, y_base, cz + sin_f32(a1) * r1_b, hole_x, hole_z, hole_r, spag)
         let (q0x, q0y, q0z) = warp_spaghetti(cx + cos_f32(a0) * r0_t, y_base + h0, cz + sin_f32(a0) * r0_t, hole_x, hole_z, hole_r, spag)
         let (q1x, q1y, q1z) = warp_spaghetti(cx + cos_f32(a1) * r1_t, y_base + h1, cz + sin_f32(a1) * r1_t, hole_x, hole_z, hole_r, spag)
-        // Magma glowing rim skirt
-        let (m0x, m0y, m0z) = warp_spaghetti(cx + cos_f32(a0) * r0_b, y_base + 1.8, cz + sin_f32(a0) * r0_b, hole_x, hole_z, hole_r, spag)
-        let (m1x, m1y, m1z) = warp_spaghetti(cx + cos_f32(a1) * r1_b, y_base + 1.8, cz + sin_f32(a1) * r1_b, hole_x, hole_z, hole_r, spag)
-        draw_quad_3d(mut fb_raw, mut zbuf, mut state, p0x, p0y, p0z, p1x, p1y, p1z, m1x, m1y, m1z, m0x, m0y, m0z, col_magma, fog_col, cam_x, cam_y, cam_z, cam_dist, true)
+        // Clean sunlit layered coastal cliff base + warm limestone wall + lush green hilltop
+        let (m0x, m0y, m0z) = warp_spaghetti(cx + cos_f32(a0) * r0_b, y_base + 2.6, cz + sin_f32(a0) * r0_b, hole_x, hole_z, hole_r, spag)
+        let (m1x, m1y, m1z) = warp_spaghetti(cx + cos_f32(a1) * r1_b, y_base + 2.6, cz + sin_f32(a1) * r1_b, hole_x, hole_z, hole_r, spag)
+        draw_quad_3d(mut fb_raw, mut zbuf, mut state, p0x, p0y, p0z, p1x, p1y, p1z, m1x, m1y, m1z, m0x, m0y, m0z, col_magma, fog_col, cam_x, cam_y, cam_z, cam_dist, false)
         draw_quad_3d(mut fb_raw, mut zbuf, mut state, m0x, m0y, m0z, m1x, m1y, m1z, q1x, q1y, q1z, q0x, q0y, q0z, col_rock, fog_col, cam_x, cam_y, cam_z, cam_dist, false)
         draw_tri_world(mut fb_raw, mut zbuf, mut state, ttx, tty, ttz, q0x, q0y, q0z, q1x, q1y, q1z, grass_col, fog_col, cam_x, cam_y, cam_z, cam_dist, false)
         i += 1

@@ -84,6 +84,24 @@ priv fn palette_wall(idx: u32) -> u32 {
     }
 }
 
+priv fn prop_overlaps_existing(props: [f32], cur_cnt: u64, x: f32, z: f32, rad: f32) -> bool {
+    let i: u64 = 0
+    while i < cur_cnt {
+        let b: u64 = i * PROP_STRIDE
+        let ox: f32 = props[b + PF_X]
+        let oz: f32 = props[b + PF_Z]
+        let orad: f32 = props[b + PF_RADIUS]
+        let min_d: f32 = rad + orad + 1.25
+        let dx: f32 = x - ox
+        let dz: f32 = z - oz
+        if dx * dx + dz * dz < min_d * min_d {
+            return true
+        }
+        i += 1
+    }
+    false
+}
+
 priv fn add_prop(
     mut props: [f32],
     idx: u64,
@@ -94,8 +112,11 @@ priv fn add_prop(
     kind: u32,
     col: u32,
     rot: f32,
-) {
-    if idx >= MAX_PROPS { return }
+) -> u64 {
+    if idx >= MAX_PROPS { return idx }
+    if prop_overlaps_existing(props, idx, x, z, radius) {
+        return idx
+    }
     let b: u64 = idx * PROP_STRIDE
     props[b + PF_X] = x
     props[b + PF_Y] = 0.0
@@ -109,6 +130,7 @@ priv fn add_prop(
     props[b + PF_SWALLOW_T] = 0.0
     props[b + PF_VX] = 0.0
     props[b + PF_VZ] = 0.0
+    idx + 1
 }
 
 priv fn add_bldg(
@@ -250,33 +272,30 @@ pub fn build_world(
     let vh_cur: u64 = 0
     let cr_cur: u64 = 0
 
-    // === 1) GRAND CENTRAL PARK PROPS ([-35, +35], clean & uncrowded!) ===
-    add_prop(mut props, pr_cur, 0.0, 0.0, 3.8, 3.2, PRK_FOUNTAIN, pack_rgba(74, 198, 240), 0.0)
-    pr_cur += 1
+    // === 1) GRAND CENTRAL PARK PROPS ([-35, +35], ZERO overlapping umbrellas or benches!) ===
+    pr_cur = add_prop(mut props, pr_cur, 0.0, 0.0, 3.8, 3.2, PRK_FOUNTAIN, pack_rgba(74, 198, 240), 0.0)
 
-    // 12 Red-and-white striped hot-dog umbrella carts
+    // 10 Red-and-white striped hot-dog umbrella carts (spaced cleanly away from café umbrellas!)
     let ci: u64 = 0
-    while ci < 12 {
-        let ang: f32 = (ci.to_f32() / 12.0) * TAU + 0.35
-        let rr: f32 = 10.5 + (ci % 2).to_f32() * 9.5
+    while ci < 10 {
+        let ang: f32 = (ci.to_f32() / 10.0) * TAU + 0.42
+        let rr: f32 = 16.5 + (ci % 2).to_f32() * 6.5
         let cx_p: f32 = cos_f32(ang) * rr
         let cz_p: f32 = sin_f32(ang) * rr
-        if abs_f32(cx_p) < 4.8 { cx_p = if cx_p < 0.0 { -5.6 } else { 5.6 } }
-        if abs_f32(cz_p) < 4.8 { cz_p = if cz_p < 0.0 { -5.6 } else { 5.6 } }
-        add_prop(mut props, pr_cur, cx_p, cz_p, 0.85, 2.7, PRK_CART, pack_rgba(228, 72, 68), ang)
-        pr_cur += 1
+        if abs_f32(cx_p) < 5.8 { cx_p = if cx_p < 0.0 { -6.4 } else { 6.4 } }
+        if abs_f32(cz_p) < 5.8 { cz_p = if cz_p < 0.0 { -6.4 } else { 6.4 } }
+        pr_cur = add_prop(mut props, pr_cur, cx_p, cz_p, 1.35, 2.7, PRK_CART, pack_rgba(228, 72, 68), ang)
         ci += 1
     }
 
-    // 18 Outdoor café umbrella tables cleanly spaced in plaza quadrants
+    // 16 Outdoor café umbrella tables cleanly spaced in plaza quadrants (zero overlap!)
     let cfi: u64 = 0
-    while cfi < 18 {
+    while cfi < 16 {
         let qx: f32 = if (cfi & 1) == 0 { 1.0 } else { -1.0 }
         let qz: f32 = if (cfi & 2) == 0 { 1.0 } else { -1.0 }
-        let ox: f32 = ((cfi / 4) % 2).to_f32() * 5.2
-        let oz: f32 = ((cfi / 8) % 3).to_f32() * 5.0
-        add_prop(mut props, pr_cur, qx * (7.8 + ox), qz * (7.8 + oz), 0.95, 2.4, PRK_CAFE, palette_shirt(cfi.to_u32()), 0.0)
-        pr_cur += 1
+        let ox: f32 = ((cfi / 4) % 2).to_f32() * 6.4
+        let oz: f32 = ((cfi / 8) % 2).to_f32() * 6.4
+        pr_cur = add_prop(mut props, pr_cur, qx * (8.4 + ox), qz * (8.4 + oz), 1.45, 2.4, PRK_CAFE, palette_shirt(cfi.to_u32()), 0.0)
         cfi += 1
     }
 
@@ -284,15 +303,14 @@ pub fn build_world(
     let bni: u64 = 0
     while bni < 24 {
         let side: f32 = if (bni & 1) == 0 { 3.3 } else { -3.3 }
-        let pos: f32 = 7.6 + ((bni / 2) % 6).to_f32() * 4.2
+        let pos: f32 = 7.8 + ((bni / 2) % 6).to_f32() * 4.4
         let sign: f32 = if (bni / 12) == 0 { 1.0 } else { -1.0 }
         let horiz: bool = ((bni / 2) & 1) == 0
         if horiz {
-            add_prop(mut props, pr_cur, side, sign * pos, 0.72, 1.0, PRK_BENCH, pack_rgba(182, 124, 68), HALF_PI)
+            pr_cur = add_prop(mut props, pr_cur, side, sign * pos, 0.85, 1.0, PRK_BENCH, pack_rgba(182, 124, 68), HALF_PI)
         } else {
-            add_prop(mut props, pr_cur, sign * pos, side, 0.72, 1.0, PRK_BENCH, pack_rgba(182, 124, 68), 0.0)
+            pr_cur = add_prop(mut props, pr_cur, sign * pos, side, 0.85, 1.0, PRK_BENCH, pack_rgba(182, 124, 68), 0.0)
         }
-        pr_cur += 1
         bni += 1
     }
 
@@ -301,8 +319,7 @@ pub fn build_world(
     while lmi < 24 {
         let a: f32 = (lmi.to_f32() / 24.0) * TAU
         let r: f32 = 14.5 + (lmi % 2).to_f32() * 14.5
-        add_prop(mut props, pr_cur, cos_f32(a) * r, sin_f32(a) * r, 0.45, 3.6, PRK_LAMP, pack_rgba(255, 240, 172), 0.0)
-        pr_cur += 1
+        pr_cur = add_prop(mut props, pr_cur, cos_f32(a) * r, sin_f32(a) * r, 0.55, 3.6, PRK_LAMP, pack_rgba(255, 240, 172), 0.0)
         lmi += 1
     }
 
@@ -310,14 +327,13 @@ pub fn build_world(
     let tr: u64 = 0
     while tr < 48 {
         let a: f32 = (tr.to_f32() / 48.0) * TAU * 3.0 + state_rand(mut state) * 0.22
-        let r: f32 = 13.8 + (tr.to_f32() / 48.0) * 19.6
+        let r: f32 = 14.5 + (tr.to_f32() / 48.0) * 18.8
         let tx: f32 = cos_f32(a) * r
         let tz: f32 = sin_f32(a) * r
-        if abs_f32(tx) < 5.0 { tx = if tx < 0.0 { -6.6 } else { 6.6 } }
-        if abs_f32(tz) < 5.0 { tz = if tz < 0.0 { -6.6 } else { 6.6 } }
+        if abs_f32(tx) < 5.4 { tx = if tx < 0.0 { -6.8 } else { 6.8 } }
+        if abs_f32(tz) < 5.4 { tz = if tz < 0.0 { -6.8 } else { 6.8 } }
         let sc: f32 = 0.85 + state_rand(mut state) * 0.55
-        add_prop(mut props, pr_cur, tx, tz, 1.35 * sc, 4.4 * sc, PRK_TREE, pack_rgba(104, 186, 98), a)
-        pr_cur += 1
+        pr_cur = add_prop(mut props, pr_cur, tx, tz, 1.55 * sc, 4.4 * sc, PRK_TREE, pack_rgba(104, 186, 98), a)
         tr += 1
     }
 
@@ -328,16 +344,12 @@ pub fn build_world(
         while rz_i < 12 {
             let ix: f32 = road_coord(rx_i)
             let iz: f32 = road_coord(rz_i)
-            add_prop(mut props, pr_cur, ix + 7.2, iz + 7.2, 0.45, 4.2, PRK_TRAFFIC_LIGHT, pack_rgba(52, 58, 68), 0.0)
-            pr_cur += 1
-            add_prop(mut props, pr_cur, ix - 7.4, iz + 7.4, 0.42, 1.0, PRK_HYDRANT, pack_rgba(228, 52, 52), 0.0)
-            pr_cur += 1
+            pr_cur = add_prop(mut props, pr_cur, ix + 7.2, iz + 7.2, 0.45, 4.2, PRK_TRAFFIC_LIGHT, pack_rgba(52, 58, 68), 0.0)
+            pr_cur = add_prop(mut props, pr_cur, ix - 7.4, iz + 7.4, 0.42, 1.0, PRK_HYDRANT, pack_rgba(228, 52, 52), 0.0)
             if ((rx_i + rz_i) & 1) == 0 {
-                add_prop(mut props, pr_cur, ix + 7.6, iz + 16.0, 1.2, 2.5, PRK_BUS_STOP, pack_rgba(88, 162, 214), 0.0)
-                pr_cur += 1
+                pr_cur = add_prop(mut props, pr_cur, ix + 7.6, iz + 16.0, 1.2, 2.5, PRK_BUS_STOP, pack_rgba(88, 162, 214), 0.0)
             }
-            add_prop(mut props, pr_cur, ix - 7.6, iz - 18.0, 1.25, 4.2, PRK_TREE, pack_rgba(98, 178, 92), 0.0)
-            pr_cur += 1
+            pr_cur = add_prop(mut props, pr_cur, ix - 7.6, iz - 18.0, 1.25, 4.2, PRK_TREE, pack_rgba(98, 178, 92), 0.0)
             rz_i += 1
         }
         rx_i += 1
@@ -383,8 +395,7 @@ pub fn build_world(
                     bl_cur += 1
                     lot += 1
                 }
-                add_prop(mut props, pr_cur, bcx, bcz, 1.15, 3.8, PRK_TREE, pack_rgba(104, 186, 98), (bx_i + bz_i).to_f32())
-                pr_cur += 1
+                pr_cur = add_prop(mut props, pr_cur, bcx, bcz, 1.15, 3.8, PRK_TREE, pack_rgba(104, 186, 98), (bx_i + bz_i).to_f32())
             } else if ring_dist < 130.0 {
                 // Suburb outer ring: 3 lots per block + yard tree & lamp
                 let lot: u32 = 0
@@ -407,10 +418,8 @@ pub fn build_world(
                     bl_cur += 1
                     lot += 1
                 }
-                add_prop(mut props, pr_cur, bcx - 7.8, bcz + 5.6, 1.10, 3.6, PRK_TREE, pack_rgba(104, 186, 98), bx_i.to_f32())
-                pr_cur += 1
-                add_prop(mut props, pr_cur, bcx + 7.8, bcz + 5.6, 0.45, 3.6, PRK_LAMP, pack_rgba(255, 240, 172), 0.0)
-                pr_cur += 1
+                pr_cur = add_prop(mut props, pr_cur, bcx - 7.8, bcz + 5.6, 1.10, 3.6, PRK_TREE, pack_rgba(104, 186, 98), bx_i.to_f32())
+                pr_cur = add_prop(mut props, pr_cur, bcx + 7.8, bcz + 5.6, 0.45, 3.6, PRK_LAMP, pack_rgba(255, 240, 172), 0.0)
             } else if ring_dist < 180.0 {
                 // Mid-rise apartments (14-28m)
                 let lot: u32 = 0
@@ -457,14 +466,14 @@ pub fn build_world(
         bx_i += 1
     }
 
-    // === 4) 36 JAGGED ROCKY ARCHIPELAGO CLIFFS & MOLTEN CORE ===
+    // === 4) 36 WARM LAYERED LIMESTONE COASTAL CLIFFS & MOLTEN CORE ===
     let cr: u64 = 0
     while cr < 36 {
         let a: f32 = (cr.to_f32() / 36.0) * TAU
         let rr: f32 = 445.0 + (cr % 3).to_f32() * 34.0
         let sz: f32 = 24.0 + (cr % 4).to_f32() * 7.5
         let ht: f32 = 14.0 + (cr % 3).to_f32() * 10.0
-        add_bldg(mut bldgs, bl_cur, cos_f32(a) * rr, -2.0, sin_f32(a) * rr, sz * 2.0, ht, sz * 2.0, BK_CRUST, pack_rgba(128, 118, 108), pack_rgba(255, 112, 32), cr.to_u32() + 17)
+        add_bldg(mut bldgs, bl_cur, cos_f32(a) * rr, -2.0, sin_f32(a) * rr, sz * 2.0, ht, sz * 2.0, BK_CRUST, pack_rgba(182, 166, 142), pack_rgba(142, 128, 108), cr.to_u32() + 17)
         bl_cur += 1
         cr += 1
     }
