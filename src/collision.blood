@@ -396,9 +396,9 @@ pub fn resolve_crowd_obstacles(
             let pz: f32 = props[b + PF_Z]
             if kind == PRK_BENCH {
                 let rot: f32 = props[b + PF_ROT]
-                let hw_b: f32 = if abs_f32(cos_f32(rot)) > 0.5 { 1.12 } else { 0.56 }
-                let hd_b: f32 = if abs_f32(cos_f32(rot)) > 0.5 { 0.56 } else { 1.12 }
-                let (nxp, nzp, _, _, hit) = push_out_aabb(x, z, agent_r + 0.14, px, pz, hw_b, hd_b)
+                let hw_b: f32 = if abs_f32(cos_f32(rot)) > 0.5 { 1.28 } else { 0.72 }
+                let hd_b: f32 = if abs_f32(cos_f32(rot)) > 0.5 { 0.72 } else { 1.28 }
+                let (nxp, nzp, _, _, hit) = push_out_aabb(x, z, agent_r + 0.18, px, pz, hw_b, hd_b)
                 if hit { x = nxp; z = nzp }
             } else if kind == PRK_LAMP {
                 let (nxp, nzp, _, _, hit) = push_out_circle(x, z, agent_r + 0.16, px, pz, 0.52)
@@ -410,6 +410,17 @@ pub fn resolve_crowd_obstacles(
             }
         }
         pi += 1
+    }
+
+    // 4) Keep pedestrians off active vehicle asphalt lanes (nudge gently back onto nearest sidewalk curb!)
+    let ax_r: f32 = abs_f32(x)
+    let az_r: f32 = abs_f32(z)
+    if ax_r > 36.0 && ax_r < 52.0 && az_r < 36.0 {
+        let dx_lane: f32 = ax_r - 44.0
+        if abs_f32(dx_lane) < ROAD_HALF + 0.35 {
+            let push_side: f32 = if dx_lane <= 0.0 { 44.0 - ROAD_HALF - 0.85 } else { 44.0 + ROAD_HALF + 0.85 }
+            x = if x >= 0.0 { push_side } else { -push_side }
+        }
     }
 
     (clamp_f32(x, -388.0, 388.0), clamp_f32(z, -388.0, 388.0))

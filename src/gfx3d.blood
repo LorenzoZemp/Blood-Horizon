@@ -722,7 +722,8 @@ pub fn draw_human_3d(
     let is_pull: bool = st == ES_PULLING
     let tear: f32 = if is_pull { spag } else { 0.0 }
     let stride: f32 = sin_f32(ph) * (if is_flee { 0.30 } else if is_pull { 0.28 } else { 0.16 })
-    let lean: f32 = if is_flee { 0.12 } else if is_pull { -0.22 - tear * 0.18 } else { 0.02 }
+    let lean_var: f32 = ((seed & 7).to_f32() / 7.0) * 0.10 - 0.04
+    let lean: f32 = if is_flee { 0.09 + lean_var } else if is_pull { -0.22 - tear * 0.18 } else { 0.02 }
 
     let pants_col: u32 = match (seed & 3) {
         0 => pack_rgba(74, 98, 138),   // denim
@@ -784,12 +785,15 @@ pub fn draw_human_3d(
     let ary: f32 = oy + 0.72
     let arz: f32 = srz + rz * 0.12 + sn * stride * 0.85
     if is_flee || is_pull {
-        let wave: f32 = sin_f32(ph * 1.9) * 0.18
+        let ph_off: f32 = (seed & 15).to_f32() * 0.45
+        let wave: f32 = sin_f32(ph * 1.9 + ph_off) * 0.20
+        let arm_h_l: f32 = 1.68 + ((seed & 3).to_f32() * 0.06) + abs_f32(wave) * 0.55
+        let arm_h_r: f32 = 1.66 + (((seed >> 2) & 3).to_f32() * 0.06) + abs_f32(cos_f32(ph * 1.9 + ph_off)) * 0.45
         alx = slx - rx * 0.22 + cs * wave
-        aly = oy + 1.82 + abs_f32(wave) * 0.6
+        aly = oy + arm_h_l
         alz = slz - rz * 0.22 + sn * wave
         arx = srx + rx * 0.22 - cs * wave
-        ary = oy + 1.82 + abs_f32(wave) * 0.6
+        ary = oy + arm_h_r
         arz = srz + rz * 0.22 - sn * wave
     }
     if tear < 0.26 {

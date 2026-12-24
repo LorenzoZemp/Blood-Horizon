@@ -425,6 +425,22 @@ priv fn draw_paper_card(
     accent_col: u32,
     alpha: f32,
 ) {
+    draw_paper_card_ex(mut fb, x, y, w, h, rad, bg_col, accent_col, 1.0, 0, alpha)
+}
+
+priv fn draw_paper_card_ex(
+    mut fb: [u32],
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    rad: i32,
+    bg_col: u32,
+    accent_col: u32,
+    accent_fill: f32,
+    border_col: u32,
+    alpha: f32,
+) {
     let r: f32 = min_f32(rad.to_f32(), min_f32(w.to_f32(), h.to_f32()) * 0.5)
     let sh_off_x: f32 = 2.5
     let sh_off_y: f32 = 3.5
@@ -437,6 +453,7 @@ priv fn draw_paper_card(
     let cy0: f32 = y.to_f32() + r
     let cy1: f32 = (y + h).to_f32() - r
     let sh_col: u32 = pack_rgba(24, 18, 32)
+    let track_col: u32 = pack_rgba(226, 216, 206)
 
     let py: i32 = y0
     while py < y1 {
@@ -456,15 +473,21 @@ priv fn draw_paper_card(
             if dist <= 0.85 {
                 let cov: f32 = clamp_f32(0.85 - dist, 0.0, 1.0)
                 let col: u32 = bg_col
+                if border_col != 0 && dist > -2.4 {
+                    let bcov: f32 = smoothstep_f32(-2.4, -1.4, dist)
+                    col = lerp_rgba(col, border_col, bcov)
+                }
                 if accent_col != 0 {
-                    // Sleek inset rounded crimson accent bar cleanly nestled inside the rounded card (never slicing the corner!)
+                    // Sleek inset rounded vertical growth-tier progress bar (fills bottom-to-top toward next tier!)
                     let ax: f32 = x.to_f32() + 10.5
                     let ay0: f32 = y.to_f32() + 11.0
                     let ay1: f32 = (y + h).to_f32() - 11.0
                     let ad: f32 = seg_sdf(fx, fy, ax, ay0, ax, ay1)
                     if ad < 2.9 {
                         let acov: f32 = smoothstep_f32(2.9, 1.9, ad)
-                        col = lerp_rgba(bg_col, accent_col, acov)
+                        let fill_y: f32 = ay1 - (ay1 - ay0) * clamp_f32(accent_fill, 0.12, 1.0)
+                        let bar_c: u32 = if fy >= fill_y { accent_col } else { track_col }
+                        col = lerp_rgba(col, bar_c, acov)
                     }
                 }
                 fb[idx] = lerp_rgba(fb[idx], col, alpha * cov)
@@ -613,7 +636,17 @@ pub fn draw_hud(mut fb: [u32], state: [f32], hsx: f32, hsy: f32, r_h: f32) {
         measure_vec_str("PLANET", 19.0, 2.0)
     }
     let tl_w: i32 = clamp_f32(max_f32(score_line_w, size_line_w) + 42.0, 118.0, 210.0).to_i32()
-    draw_paper_card(mut fb, 20, 18, tl_w, 60, 14, paper, crimson, 0.94)
+    // Live growth-tier progress ratio for the vertical crimson bar!
+    let tier_prog: f32 = if radius < R_TIER2 {
+        clamp_f32((radius - R_START) / (R_TIER2 - R_START), 0.14, 1.0)
+    } else if radius < R_TIER3 {
+        clamp_f32((radius - R_TIER2) / (R_TIER3 - R_TIER2), 0.14, 1.0)
+    } else if radius < R_TIER4 {
+        clamp_f32((radius - R_TIER3) / (R_TIER4 - R_TIER3), 0.14, 1.0)
+    } else if radius < R_TIER5 {
+        clamp_f32((radius - R_TIER4) / (R_TIER5 - R_TIER4), 0.14, 1.0)
+    } else { 1.0 }
+    draw_paper_card_ex(mut fb, 20, 18, tl_w, 60, 14, paper, crimson, tier_prog, 0, 0.94)
     if radius < 100.0 {
         let m_int: u32 = radius.to_u32()
         let m_dec: u32 = ((radius - m_int.to_f32()) * 10.0).to_u32()
@@ -651,18 +684,26 @@ pub fn draw_hud(mut fb: [u32], state: [f32], hsx: f32, hsy: f32, r_h: f32) {
         draw_rect(mut fb, bar_x, 59, fill_w, 4, crimson)
     }
 
-    // Refined Editorial Milestone Tag (escalates tone to match black hole scale — never "TASTY" at 24M apocalypse!)
+    // Refined Editorial Milestone Tag (escalates pill theme from warm cream -> dramatic obsidian-crimson at APOCALYPSE!)
+    let obsidian: u32 = pack_rgba(28, 18, 32)
+    let hot_gold: u32 = pack_rgba(255, 212, 118)
     if state[ST_BANNER_TIMER] > 0.0 {
-        let b_text: str = match state[ST_BANNER_KIND].to_u32() {
+        let bk: u32 = state[ST_BANNER_KIND].to_u32()
+        let b_text: str = match bk {
             2 => "RUSH HOUR",
             3 => "SUBURB SHREDDER",
             4 => "SKYLINE COLLAPSE",
             5 => "PLANETARY MASS",
             _ => "CORE EXPOSED",
         }
-        let bw_p: i32 = (measure_vec_str(b_text, 16.5, 1.75) + 46.0).to_i32()
-        draw_paper_card(mut fb, (FB_W.to_i32() - bw_p) / 2, 18, bw_p, 40, 20, paper, 0, 0.94)
-        draw_vec_centered(mut fb, b_text, 30.0, 16.5, 1.75, crimson, 0)
+        let bw_p: i32 = (measure_vec_str(b_text, 16.5, 1.75) + 48.0).to_i32()
+        if bk >= 4 {
+            draw_paper_card_ex(mut fb, (FB_W.to_i32() - bw_p) / 2, 18, bw_p, 42, 21, obsidian, 0, 1.0, crimson, 0.95)
+            draw_vec_centered(mut fb, b_text, 31.0, 16.5, 1.75, hot_gold, 0)
+        } else {
+            draw_paper_card_ex(mut fb, (FB_W.to_i32() - bw_p) / 2, 18, bw_p, 40, 20, paper, 0, 1.0, crimson, 0.94)
+            draw_vec_centered(mut fb, b_text, 30.0, 16.5, 1.75, crimson, 0)
+        }
     } else if state[ST_STREAK_TIMER] > 0.0 {
         let sb: u32 = state[ST_STREAK_BANNER].to_u32()
         let sb_eff: u32 = if radius >= 20.0 && sb < 6 { 6 } else if radius >= 10.0 && sb < 3 { 3 } else { sb }
@@ -675,9 +716,14 @@ pub fn draw_hud(mut fb: [u32], state: [f32], hsx: f32, hsy: f32, r_h: f32) {
             6 => "APOCALYPSE",
             _ => "SINGULARITY",
         }
-        let sw_p: i32 = (measure_vec_str(s_text, 16.5, 1.75) + 46.0).to_i32()
-        draw_paper_card(mut fb, (FB_W.to_i32() - sw_p) / 2, 18, sw_p, 40, 20, paper, 0, 0.94)
-        draw_vec_centered(mut fb, s_text, 30.0, 16.5, 1.75, crimson, 0)
+        let sw_p: i32 = (measure_vec_str(s_text, 16.5, 1.75) + 48.0).to_i32()
+        if sb_eff >= 6 {
+            draw_paper_card_ex(mut fb, (FB_W.to_i32() - sw_p) / 2, 18, sw_p, 42, 21, obsidian, 0, 1.0, crimson, 0.96)
+            draw_vec_centered(mut fb, s_text, 31.0, 16.5, 1.75, hot_gold, 0)
+        } else {
+            draw_paper_card(mut fb, (FB_W.to_i32() - sw_p) / 2, 18, sw_p, 40, 20, paper, 0, 0.94)
+            draw_vec_centered(mut fb, s_text, 30.0, 16.5, 1.75, crimson, 0)
+        }
     }
 
     // Toggleable [F] Engine Telemetry
