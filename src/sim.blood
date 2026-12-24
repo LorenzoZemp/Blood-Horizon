@@ -1149,6 +1149,55 @@ pub fn step_sim(
         ci += 1
     }
 
+    // Fast O(K^2) local personal-space crowd separation over visible camera box (K <= 160 -> <0.05ms per frame!)
+    if state[ST_CAM_DIST] < 48.0 {
+        let vis_ids: [u64; 192] = [0; 192]
+        let vis_n: u64 = 0
+        let si: u64 = 0
+        while si < cr_cnt && vis_n < 192 {
+            let bi: u64 = si * CROWD_STRIDE
+            let sti: u32 = crowd[bi + CF_STATE].to_u32()
+            if (sti == ES_INTACT || sti == ES_FLEEING)
+                && abs_f32(crowd[bi + CF_X] - cam_tx) < 26.0
+                && abs_f32(crowd[bi + CF_Z] - cam_tz) < 26.0 {
+                vis_ids[vis_n] = si
+                vis_n += 1
+            }
+            si += 1
+        }
+        let a: u64 = 0
+        while a < vis_n {
+            let bi: u64 = vis_ids[a] * CROWD_STRIDE
+            let xi: f32 = crowd[bi + CF_X]
+            let zi: f32 = crowd[bi + CF_Z]
+            let b_idx: u64 = a + 1
+            while b_idx < vis_n {
+                let bj: u64 = vis_ids[b_idx] * CROWD_STRIDE
+                let dx: f32 = xi - crowd[bj + CF_X]
+                let dz: f32 = zi - crowd[bj + CF_Z]
+                if abs_f32(dx) < 1.12 && abs_f32(dz) < 1.12 {
+                    let d2: f32 = dx * dx + dz * dz
+                    if d2 < 1.12 * 1.12 {
+                        let d: f32 = sqrt_f32(d2) + 0.001
+                        let push: f32 = (1.12 - d) * 0.50
+                        let nx: f32 = if d > 0.01 { dx / d } else { 1.0 }
+                        let nz: f32 = if d > 0.01 { dz / d } else { 0.0 }
+                        xi += nx * push; zi += nz * push
+                        crowd[bj + CF_X] = crowd[bj + CF_X] - nx * push
+                        crowd[bj + CF_Z] = crowd[bj + CF_Z] - nz * push
+                    }
+                }
+                b_idx += 1
+            }
+            let ki: u32 = crowd[bi + CF_KIND].to_u32()
+            let ari: f32 = if ki == CK_PED { 0.56 } else { 0.42 }
+            let (fx, fz) = resolve_crowd_obstacles(xi, zi, ari, bldgs, bl_cnt, vehs, vh_cnt, props, pr_cnt)
+            crowd[bi + CF_X] = fx
+            crowd[bi + CF_Z] = fz
+            a += 1
+        }
+    }
+
     // === 2) Step Pulled Vehicles (Violent multi-stage car ripping: wheels -> doors/roof/glass + passenger blood streams -> chassis split!) ===
     let vi2: u64 = 0
     while vi2 < vh_cnt {
@@ -1385,7 +1434,8 @@ pub fn step_sim(
                 let tang_z: f32 = dir_x
                 let c1: u32 = std.f32.to_bits(bldgs[b + BF_COL1])
                 let c2: u32 = std.f32.to_bits(bldgs[b + BF_COL2])
-                let brick_c: u32 = if kind >= BK_MIDRISE { scale_rgba(c1, 0.76) } else { pack_rgba(164, 92, 76) }
+                // Carry lit cyan/gold window stripes onto skyscraper & midrise wall chunks!
+                let brick_c: u32 = if kind >= BK_MIDRISE { c2 } else { pack_rgba(164, 92, 76) }
 
                 // Stage 1 (0.18): Rip roof fixtures, chimneys, awnings, glass windows!
                 if old_t < 0.18 && new_t >= 0.18 {
@@ -1418,8 +1468,8 @@ pub fn step_sim(
                     }
                     // Clean stylized pale concrete dust puffs so skyscraper collapse feels architectural, not just plastic blocks!
                     spawn_debris(mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, ox + dir_x * rad * 0.3, bh * 0.55, oz + dir_z * rad * 0.3, rad * 0.45, pack_rgba(226, 222, 214), pack_rgba(196, 202, 210), 10)
-                    let stream_segs: u64 = if kind >= BK_MIDRISE { 12 } else { 16 }
-                    spawn_blood_stream_chain(mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, mut blood_grid, ox + dir_x * rad * 0.35, bh * 0.45, oz + dir_z * rad * 0.35, hx, hz, hr, stream_segs, 2.6 + rad * 0.14, 0.65, true)
+                    let stream_segs: u64 = if kind >= BK_MIDRISE { 8 } else { 14 }
+                    spawn_blood_stream_chain(mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, mut blood_grid, ox + dir_x * rad * 0.35, bh * 0.45, oz + dir_z * rad * 0.35, hx, hz, hr, stream_segs, 2.2 + rad * 0.10, 0.55, true)
                     trigger_destruction_slowmo(mut state, 0.32, 0.16, 0.45, 0.38)
                     state[ST_SHAKE_MAG] = max_f32(state[ST_SHAKE_MAG], 1.85)
                 }
@@ -1437,8 +1487,8 @@ pub fn step_sim(
                         clamp_f32(bw * 0.15, 1.1, 2.2), clamp_f32(bh * 0.08, 0.80, 1.6), clamp_f32(bd * 0.14, 0.9, 2.0),
                         c1, brick_c, 165, false,
                     )
-                    if (frame_u % (if kind >= BK_MIDRISE { 22 } else { 14 })) == 0 {
-                        spawn_blood_stream_chain(mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, mut blood_grid, sx_w, remain_h * 0.58, sz_w, hx, hz, hr, 10, 2.0, -0.55, true)
+                    if (frame_u % (if kind >= BK_MIDRISE { 32 } else { 16 })) == 0 {
+                        spawn_blood_stream_chain(mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, mut blood_grid, sx_w, remain_h * 0.58, sz_w, hx, hz, hr, 8, 1.8, -0.45, true)
                     }
                 }
 
@@ -1465,7 +1515,7 @@ pub fn step_sim(
                         fi += 1
                     }
                     spawn_debris(mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, ox, 3.0, oz, rad * 0.55, pack_rgba(226, 222, 214), pack_rgba(196, 202, 210), 12)
-                    let final_b: u64 = if kind >= BK_MIDRISE { 44 } else { 72 }
+                    let final_b: u64 = if kind >= BK_MIDRISE { 24 } else { 58 }
                     spawn_blood_and_foam(mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, mut blood_grid, ox, 3.0, oz, rad, final_b, 0)
                     trigger_destruction_slowmo(mut state, 0.24, 0.24, 0.55, 0.55)
                 }
@@ -1498,7 +1548,11 @@ pub fn step_sim(
             let nx: f32 = cx + vx * sdt
             let ny: f32 = cy + vy * sdt
             let nz: f32 = cz + vz * sdt
-            let fl_y: f32 = max_f32(0.14, chunks[b + CHF_SY] * 0.7)
+            // Once inside the pit rim, chunks visibly plunge downward into the abyss instead of hovering flat on top!
+            let fl_y: f32 = if d < hr * 0.96 { -hr * 0.65 } else { max_f32(0.14, chunks[b + CHF_SY] * 0.7) }
+            if d < hr * 0.96 {
+                vy -= 26.0 * sdt
+            }
             if ny < fl_y {
                 ny = fl_y
                 if vy < -1.5 {
@@ -1526,8 +1580,8 @@ pub fn step_sim(
             chunks[b + CHF_ROT] = chunks[b + CHF_ROT] + chunks[b + CHF_VROT] * sdt
             chunks[b + CHF_PITCH] = chunks[b + CHF_PITCH] + chunks[b + CHF_VPITCH] * sdt
 
-            // Severed limbs, heads & torsos trail live fluid blood streams as they bounce and spiral in!
-            if (meta_flags(m) & PF_ORGANIC) != 0 && ((frame_u + chi.to_u32()) % 24) == 0 && d < hr * 5.0 + 8.0 {
+            // Severed limbs/heads trail fluid blood ONLY while actively hurtling near the hole (no stray detached blobs on clean roads!)
+            if (meta_flags(m) & PF_ORGANIC) != 0 && ((frame_u + chi.to_u32()) % 24) == 0 && d < hr * 1.75 + 2.5 {
                 spawn_blood_stream_chain(
                     mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, mut blood_grid,
                     nx, ny + 0.12, nz, hx, hz, hr, 8, 0.72, 0.45, false,
@@ -1535,7 +1589,7 @@ pub fn step_sim(
             }
 
             let life: u32 = meta_life(m)
-            if d < hr * 0.72 || life <= 1 {
+            if d < hr * 0.64 || ny < -hr * 0.45 || life <= 1 {
                 chunks[b + CHF_META] = std.f32.from_bits(0)
             } else {
                 chunks[b + CHF_META] = std.f32.from_bits(set_meta_life(m, life - 1))

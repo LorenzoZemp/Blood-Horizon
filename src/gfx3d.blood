@@ -1524,11 +1524,31 @@ pub fn draw_chunk_3d(
     } else if kind == CHK_FOLIAGE {
         draw_lowpoly_sphere_3d(mut fb_raw, mut zbuf, mut state, ox, max_f32(sy * 0.6, oy), oz, sx, sy, sz, col1, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
     } else if kind == CHK_GLASS {
-        draw_box_3d(mut fb_raw, mut zbuf, mut state, ox, max_f32(0.12, oy), oz, sx, sy, sz, cs, sn, col1, col2, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag, 1, true)
-    } else {
-        // CHK_CAR_PART, CHK_WALL, CHK_STONE: chunky 3D tumbling slab with exposed interior face col2!
-        let h_y: f32 = max_f32(0.10, sy * (0.65 + 0.35 * abs_f32(cp)))
+        // Framed low-poly window sash (cream frame + inset sky-cyan glass pane, NEVER a flat sticky-note square!)
+        let fr_c: u32 = pack_rgba(246, 240, 228)
+        draw_box_3d(mut fb_raw, mut zbuf, mut state, ox, max_f32(0.12, oy), oz, sx, max_f32(0.10, sy), sz, cs, sn, fr_c, scale_rgba(fr_c, 0.88), fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag, 1, false)
+        draw_box_3d(mut fb_raw, mut zbuf, mut state, ox, max_f32(0.14, oy + 0.03), oz, sx * 0.78, max_f32(0.11, sy + 0.02), sz * 0.78, cs, sn, col1, col1, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag, 1, true)
+    } else if kind == CHK_CAR_PART {
+        // Bright painted car/umbrella/bench panel showing vibrant painted top `col1` + sleek metallic/trim border!
+        let h_y: f32 = max_f32(0.08, sy * (0.65 + 0.35 * abs_f32(cp)))
         let h_z: f32 = max_f32(0.10, sz * (0.65 + 0.35 * abs_f32(sp)) + sy * 0.35 * abs_f32(sp))
-        draw_box_3d(mut fb_raw, mut zbuf, mut state, ox, max_f32(h_y, oy), oz, sx, h_y, h_z, cs, sn, col2, col1, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag, 1, false)
+        draw_box_3d(mut fb_raw, mut zbuf, mut state, ox, max_f32(h_y, oy), oz, sx, h_y, h_z, cs, sn, col1, scale_rgba(col1, 0.82), fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag, 1, false)
+        if sx > 0.65 && h_z > 0.35 {
+            draw_box_3d(mut fb_raw, mut zbuf, mut state, ox, max_f32(h_y, oy) + h_y * 0.55, oz, sx * 0.76, h_y * 0.45, h_z * 0.24, cs, sn, col2, col2, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag, 1, false)
+        }
+    } else if kind == CHK_WALL {
+        // Architectural sheared floor slab with crisp glowing cyan/gold window-band detailing (never plain blank cubes!)
+        let h_y: f32 = max_f32(0.18, sy * (0.68 + 0.32 * abs_f32(cp)))
+        let h_z: f32 = max_f32(0.18, sz * (0.68 + 0.32 * abs_f32(sp)) + sy * 0.32 * abs_f32(sp))
+        let top_c: u32 = scale_rgba(col1, 1.04)
+        draw_box_3d(mut fb_raw, mut zbuf, mut state, ox, max_f32(h_y, oy), oz, sx, h_y, h_z, cs, sn, top_c, col1, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag, 1, false)
+        if sx >= 0.95 {
+            draw_box_3d(mut fb_raw, mut zbuf, mut state, ox, max_f32(h_y, oy), oz, sx * 1.03, max_f32(0.14, h_y * 0.36), h_z * 1.03, cs, sn, col2, col2, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag, 1, true)
+        }
+    } else {
+        // CHK_STONE: chunky faceted stone block
+        let h_y: f32 = max_f32(0.12, sy * (0.65 + 0.35 * abs_f32(cp)))
+        let h_z: f32 = max_f32(0.12, sz * (0.65 + 0.35 * abs_f32(sp)) + sy * 0.35 * abs_f32(sp))
+        draw_box_3d(mut fb_raw, mut zbuf, mut state, ox, max_f32(h_y, oy), oz, sx, h_y, h_z, cs, sn, col1, col2, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag, 1, false)
     }
 }

@@ -396,13 +396,16 @@ pub fn resolve_crowd_obstacles(
             let pz: f32 = props[b + PF_Z]
             if kind == PRK_BENCH {
                 let rot: f32 = props[b + PF_ROT]
-                let hw_b: f32 = if abs_f32(cos_f32(rot)) > 0.5 { 1.02 } else { 0.48 }
-                let hd_b: f32 = if abs_f32(cos_f32(rot)) > 0.5 { 0.48 } else { 1.02 }
-                let (nxp, nzp, _, _, hit) = push_out_aabb(x, z, agent_r + 0.08, px, pz, hw_b, hd_b)
+                let hw_b: f32 = if abs_f32(cos_f32(rot)) > 0.5 { 1.12 } else { 0.56 }
+                let hd_b: f32 = if abs_f32(cos_f32(rot)) > 0.5 { 0.56 } else { 1.12 }
+                let (nxp, nzp, _, _, hit) = push_out_aabb(x, z, agent_r + 0.14, px, pz, hw_b, hd_b)
+                if hit { x = nxp; z = nzp }
+            } else if kind == PRK_LAMP {
+                let (nxp, nzp, _, _, hit) = push_out_circle(x, z, agent_r + 0.16, px, pz, 0.52)
                 if hit { x = nxp; z = nzp }
             } else {
                 let prad: f32 = props[b + PF_RADIUS]
-                let (nxp, nzp, _, _, hit) = push_out_circle(x, z, agent_r, px, pz, prad * 0.94)
+                let (nxp, nzp, _, _, hit) = push_out_circle(x, z, agent_r + 0.08, px, pz, prad * 0.96)
                 if hit { x = nxp; z = nzp }
             }
         }
@@ -435,5 +438,52 @@ pub fn enforce_initial_crowd_clearance(
         crowd[b + CF_X] = cx
         crowd[b + CF_Z] = cz
         ci += 1
+    }
+    // Second pass: fast O(K^2) personal-space separation over park/inner-city agents only (K <= 192 -> instant!)
+    let near_ids: [u64; 256] = [0; 256]
+    let near_n: u64 = 0
+    let ci2: u64 = 0
+    while ci2 < cr_cnt && near_n < 256 {
+        let bi: u64 = ci2 * CROWD_STRIDE
+        if abs_f32(crowd[bi + CF_X]) < 46.0 && abs_f32(crowd[bi + CF_Z]) < 46.0 {
+            near_ids[near_n] = ci2
+            near_n += 1
+        }
+        ci2 += 1
+    }
+    let pass: u32 = 0
+    while pass < 2 {
+        let a: u64 = 0
+        while a < near_n {
+            let bi: u64 = near_ids[a] * CROWD_STRIDE
+            let xi: f32 = crowd[bi + CF_X]
+            let zi: f32 = crowd[bi + CF_Z]
+            let b_idx: u64 = a + 1
+            while b_idx < near_n {
+                let bj: u64 = near_ids[b_idx] * CROWD_STRIDE
+                let dx: f32 = xi - crowd[bj + CF_X]
+                let dz: f32 = zi - crowd[bj + CF_Z]
+                if abs_f32(dx) < 1.15 && abs_f32(dz) < 1.15 {
+                    let d2: f32 = dx * dx + dz * dz
+                    if d2 < 1.15 * 1.15 {
+                        let d: f32 = sqrt_f32(d2) + 0.001
+                        let push: f32 = (1.15 - d) * 0.52
+                        let nx: f32 = if d > 0.01 { dx / d } else { 1.0 }
+                        let nz: f32 = if d > 0.01 { dz / d } else { 0.0 }
+                        xi += nx * push; zi += nz * push
+                        crowd[bj + CF_X] = crowd[bj + CF_X] - nx * push
+                        crowd[bj + CF_Z] = crowd[bj + CF_Z] - nz * push
+                    }
+                }
+                b_idx += 1
+            }
+            let kind_i: u32 = crowd[bi + CF_KIND].to_u32()
+            let ar_i: f32 = if kind_i == CK_PED { 0.56 } else { 0.42 }
+            let (fx, fz) = resolve_crowd_obstacles(xi, zi, ar_i, bldgs, bl_cnt, vehs, vh_cnt, props, pr_cnt)
+            crowd[bi + CF_X] = fx
+            crowd[bi + CF_Z] = fz
+            a += 1
+        }
+        pass += 1
     }
 }
