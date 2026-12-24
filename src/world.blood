@@ -501,8 +501,8 @@ pub fn build_world(
                 pr_cur = add_prop(mut props, pr_cur, bcx - 11.2, bcz + 10.8, 1.75, 5.2, PRK_TREE, pack_rgba(102, 182, 96), bx_i.to_f32())
                 pr_cur = add_prop(mut props, pr_cur, bcx + 11.2, bcz + 10.8, 1.75, 5.0, PRK_TREE, pack_rgba(94, 174, 92), bz_i.to_f32())
                 pr_cur = add_prop(mut props, pr_cur, bcx - 11.2, bcz - 10.8, 1.65, 4.8, PRK_TREE, pack_rgba(108, 188, 98), (bx_i + bz_i).to_f32())
-                pr_cur = add_prop(mut props, pr_cur, bcx + 11.2, bcz - 10.8, 1.45, 2.8, PRK_CAFE, palette_shirt(bx_i + bz_i), 0.0)
-                pr_cur = add_prop(mut props, pr_cur, bcx, bcz + 11.5, 1.35, 2.7, PRK_CART, pack_rgba(228, 72, 68), 0.0)
+                pr_cur = add_prop(mut props, pr_cur, bcx + 11.2, bcz - 10.8, 1.60, 4.6, PRK_TREE, pack_rgba(96, 176, 92), (bx_i * 3 + bz_i).to_f32())
+                pr_cur = add_prop(mut props, pr_cur, bcx, bcz + 11.8, 1.55, 2.4, PRK_BUS_STOP, pack_rgba(78, 148, 212), 0.0)
             } else {
                 // Outer Mega-Downtown Skyline: Stepped Art-Deco Skyscrapers (52-150m!) + lush plaza trees
                 let wall: u32 = match ((bx_i + bz_i) % 4) {
@@ -521,7 +521,7 @@ pub fn build_world(
                 bl_cur += 1
                 pr_cur = add_prop(mut props, pr_cur, bcx - 11.8, bcz + 11.8, 1.80, 5.4, PRK_TREE, pack_rgba(104, 186, 98), bx_i.to_f32())
                 pr_cur = add_prop(mut props, pr_cur, bcx + 11.8, bcz + 11.8, 1.70, 5.0, PRK_TREE, pack_rgba(94, 176, 92), bz_i.to_f32())
-                pr_cur = add_prop(mut props, pr_cur, bcx - 11.8, bcz - 11.8, 1.45, 2.8, PRK_CAFE, palette_shirt(bx_i * 3 + bz_i), 0.0)
+                pr_cur = add_prop(mut props, pr_cur, bcx - 11.8, bcz - 11.8, 1.65, 4.8, PRK_TREE, pack_rgba(102, 184, 96), (bx_i * 3 + bz_i).to_f32())
                 pr_cur = add_prop(mut props, pr_cur, bcx + 11.8, bcz - 11.8, 0.45, 3.6, PRK_LAMP, pack_rgba(255, 240, 172), 0.0)
             }
             bz_i += 1

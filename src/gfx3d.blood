@@ -155,14 +155,28 @@ pub fn draw_tri_world(
             col = lerp_rgba(col, fog_col, fog_t)
         }
     }
-    // Universal Event-Horizon Abyssal Darkening: ANY plunging geometry crossing below ground (y < 0.08)
-    // gets a subtle violet-crimson horizon rim whisper and darkens smoothly into the pitch-black void!
-    let avg_y_tri: f32 = (y0 + y1 + y2) * 0.333333
-    if avg_y_tri < 0.08 {
-        let hr_d: f32 = max_f32(1.0, state[ST_RADIUS])
-        let depth_t: f32 = clamp_f32((0.08 - avg_y_tri) / max_f32(1.05, hr_d * 0.34), 0.0, 1.0)
-        let void_tint: u32 = if depth_t < 0.28 { pack_rgba(68, 16, 94) } else { pack_rgba(5, 2, 11) }
-        col = lerp_rgba(col, void_tint, clamp_f32(depth_t * 0.94, 0.0, 0.94))
+    // Universal Cosmic Event-Horizon Light-Swallowing: outside the lip stays crisp sunlit;
+    // as ANY plunging pedestrian, car, debris chunk, or skyscraper slab crosses INSIDE the event horizon (d_eh < hr)
+    // OR drops below ground (y < 0.08), light is rapidly swallowed through a subtle violet-crimson rim into pitch-black abyss!
+    let hx_e: f32 = state[ST_HX]
+    let hz_e: f32 = state[ST_HZ]
+    let hr_e: f32 = max_f32(0.8, state[ST_RADIUS])
+    let mx_t: f32 = (x0 + x1 + x2) * 0.333333
+    let my_t: f32 = (y0 + y1 + y2) * 0.333333
+    let mz_t: f32 = (z0 + z1 + z2) * 0.333333
+    let dx_eh: f32 = mx_t - hx_e
+    let dz_eh: f32 = mz_t - hz_e
+    let d2_eh: f32 = dx_eh * dx_eh + dz_eh * dz_eh
+    if d2_eh < hr_e * hr_e * 1.04 || my_t < 0.08 {
+        let d_eh: f32 = sqrt_f32(d2_eh)
+        let rad_in: f32 = clamp_f32((hr_e * 1.02 - d_eh) / max_f32(0.55, hr_e * 0.58), 0.0, 1.0)
+        let h_damp: f32 = clamp_f32(1.0 - max_f32(0.0, my_t) / max_f32(2.6, hr_e * 0.68), 0.22, 1.0)
+        let vert_in: f32 = clamp_f32((0.08 - my_t) / max_f32(0.95, hr_e * 0.28), 0.0, 1.0)
+        let swallow_k: f32 = clamp_f32(max_f32(rad_in * h_damp, vert_in), 0.0, 0.94)
+        if swallow_k > 0.02 {
+            let void_tint: u32 = if swallow_k < 0.32 { pack_rgba(68, 16, 94) } else { pack_rgba(4, 1, 9) }
+            col = lerp_rgba(col, void_tint, swallow_k)
+        }
     }
 
     let inv_area: f32 = 1.0 / area
