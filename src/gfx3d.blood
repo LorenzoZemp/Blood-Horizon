@@ -1155,7 +1155,7 @@ priv fn draw_vehicle_3d(
     let tail_c: u32 = pack_rgba(255, 48, 52)
     let grille_c: u32 = pack_rgba(48, 52, 60)
     let tear: f32 = spag
-    let wreck_c: u32 = if tear > 0.35 { lerp_rgba(col, pack_rgba(68, 32, 34), clamp_f32((tear - 0.35) * 0.85, 0.0, 0.55)) } else { col }
+    let wreck_c: u32 = if tear > 0.35 { lerp_rgba(col, pack_rgba(78, 84, 96), clamp_f32((tear - 0.35) * 0.65, 0.0, 0.42)) } else { col }
     let body_scale_x: f32 = if tear > 0.70 { 0.62 } else { 1.0 }
 
     if kind == VK_BUS {
@@ -1178,7 +1178,7 @@ priv fn draw_vehicle_3d(
         }
         // Main body + roof cap (roof & glass shear off at tear >= 0.48!)
         let bus_h: f32 = if tear < 0.48 { 1.12 } else { 0.74 }
-        draw_box_3d(mut fb_raw, mut zbuf, mut state, ox, oy + 0.40 + bus_h, oz, 4.3 * body_scale_x, bus_h, 1.38, cs, sn, if tear >= 0.48 { pack_rgba(92, 18, 26) } else { scale_rgba(wreck_c, 1.10) }, wreck_c, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag, 3, false)
+        draw_box_3d(mut fb_raw, mut zbuf, mut state, ox, oy + 0.40 + bus_h, oz, 4.3 * body_scale_x, bus_h, 1.38, cs, sn, if tear >= 0.48 { pack_rgba(58, 64, 74) } else { scale_rgba(wreck_c, 1.10) }, wreck_c, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag, 3, false)
         if tear < 0.48 {
             draw_box_3d(mut fb_raw, mut zbuf, mut state, ox + cs * 0.15, oy + 1.98, oz + sn * 0.15, 4.02, 0.36, 1.43, cs, sn, glass_c, glass_c, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag, 1, false)
             let mp: f32 = -2.8
@@ -1221,7 +1221,7 @@ priv fn draw_vehicle_3d(
 
     if kind == VK_VAN {
         let vh_y: f32 = if tear < 0.48 { 0.80 } else { 0.52 }
-        draw_box_3d(mut fb_raw, mut zbuf, mut state, ox, oy + 0.36 + vh_y, oz, 2.55 * body_scale_x, vh_y, 1.12, cs, sn, if tear >= 0.48 { pack_rgba(92, 18, 26) } else { scale_rgba(wreck_c, 1.08) }, wreck_c, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag, 2, false)
+        draw_box_3d(mut fb_raw, mut zbuf, mut state, ox, oy + 0.36 + vh_y, oz, 2.55 * body_scale_x, vh_y, 1.12, cs, sn, if tear >= 0.48 { pack_rgba(58, 64, 74) } else { scale_rgba(wreck_c, 1.08) }, wreck_c, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag, 2, false)
         if tear < 0.48 {
             draw_box_3d(mut fb_raw, mut zbuf, mut state, ox + cs * 0.25, oy + 1.46, oz + sn * 0.25, 2.34, 0.26, 1.16, cs, sn, pack_rgba(92, 168, 212), pack_rgba(92, 168, 212), fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag, 1, false)
             draw_box_3d(mut fb_raw, mut zbuf, mut state, ox + cs * 2.52, oy + 1.44, oz + sn * 2.52, 0.08, 0.34, 0.94, cs, sn, glass_c, glass_c, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag, 1, false)
@@ -1238,7 +1238,7 @@ priv fn draw_vehicle_3d(
     }
 
     // Sedan / Taxi / Police lower sculpted body (shears in half at tear >= 0.70!)
-    draw_box_3d(mut fb_raw, mut zbuf, mut state, ox, oy + 0.74, oz, 2.24 * body_scale_x, 0.38, 1.05, cs, sn, if tear >= 0.48 { pack_rgba(92, 18, 26) } else { scale_rgba(wreck_c, 1.12) }, wreck_c, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag, 3, false)
+    draw_box_3d(mut fb_raw, mut zbuf, mut state, ox, oy + 0.74, oz, 2.24 * body_scale_x, 0.38, 1.05, cs, sn, if tear >= 0.48 { pack_rgba(58, 64, 74) } else { scale_rgba(wreck_c, 1.12) }, wreck_c, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag, 3, false)
     let cx_c: f32 = ox - cs * 0.15
     let cz_c: f32 = oz - sn * 0.15
     if tear < 0.48 {
