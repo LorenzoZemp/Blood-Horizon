@@ -169,14 +169,15 @@ pub fn draw_tri_world(
     let d2_eh: f32 = dx_eh * dx_eh + dz_eh * dz_eh
     if d2_eh < hr_e * hr_e * 1.04 || my_t < 0.08 {
         let d_eh: f32 = sqrt_f32(d2_eh)
-        let rad_in: f32 = clamp_f32((hr_e * 1.02 - d_eh) / max_f32(0.55, hr_e * 0.58), 0.0, 1.0)
-        let h_damp: f32 = clamp_f32(1.0 - max_f32(0.0, my_t) / max_f32(2.6, hr_e * 0.68), 0.22, 1.0)
-        let vert_in: f32 = clamp_f32((0.08 - my_t) / max_f32(0.95, hr_e * 0.28), 0.0, 1.0)
-        let swallow_k: f32 = clamp_f32(max_f32(rad_in * h_damp, vert_in), 0.0, 0.94)
+        let rad_in: f32 = clamp_f32((hr_e * 1.02 - d_eh) / max_f32(0.45, hr_e * 0.54), 0.0, 1.0)
+        let min_hd: f32 = if hr_e < 3.5 { 0.62 } else { 0.28 }
+        let h_damp: f32 = clamp_f32(1.0 - max_f32(0.0, my_t) / max_f32(2.6, hr_e * 0.68), min_hd, 1.0)
+        let vert_in: f32 = clamp_f32((0.08 - my_t) / max_f32(0.90, hr_e * 0.28), 0.0, 1.0)
+        let swallow_k: f32 = clamp_f32(max_f32(rad_in * h_damp, vert_in), 0.0, 0.95)
         if swallow_k > 0.02 {
             // Crisp cosmic violet-crimson grazing rim-light right as wreckage crosses the event horizon, then pure abyssal swallow!
-            let void_tint: u32 = if swallow_k < 0.42 { pack_rgba(92, 22, 118) } else { pack_rgba(4, 1, 9) }
-            let rim_lift: f32 = if swallow_k > 0.14 && swallow_k < 0.56 { 0.72 } else { 1.0 }
+            let void_tint: u32 = if swallow_k < 0.36 { pack_rgba(84, 18, 108) } else { pack_rgba(4, 1, 9) }
+            let rim_lift: f32 = if swallow_k > 0.14 && swallow_k < 0.48 { 0.78 } else { 1.0 }
             col = lerp_rgba(col, void_tint, swallow_k * rim_lift)
         }
     }

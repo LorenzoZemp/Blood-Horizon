@@ -574,10 +574,10 @@ pub fn draw_hud(mut fb: [u32], state: [f32], hsx: f32, hsy: f32, r_h: f32) {
         let sub_w: f32 = measure_vec_str("DEVOUR THE CITY  *  SWALLOW THE PLANET", 10.5, 1.0)
         let card_w: i32 = (max_f32(tw, sub_w) + 64.0).to_i32()
         let card_x: i32 = (FB_W.to_i32() - card_w) / 2
-        draw_paper_card(mut fb, card_x, 10, card_w, 90, 18, paper, 0, 0.96)
-        draw_vec_centered(mut fb, "BLOOD HORIZON", 21.0, 38.0, 3.2, crimson, deep_shadow)
-        draw_rect(mut fb, card_x + 48, 67, card_w - 96, 2, pack_rgba(216, 202, 190))
-        draw_vec_centered(mut fb, "DEVOUR THE CITY  *  SWALLOW THE PLANET", 80.5, 10.5, 1.0, muted_ink, 0)
+        draw_paper_card(mut fb, card_x, 6, card_w, 86, 18, paper, 0, 0.96)
+        draw_vec_centered(mut fb, "BLOOD HORIZON", 16.0, 38.0, 3.2, crimson, deep_shadow)
+        draw_rect(mut fb, card_x + 48, 62, card_w - 96, 2, pack_rgba(216, 202, 190))
+        draw_vec_centered(mut fb, "DEVOUR THE CITY  *  SWALLOW THE PLANET", 74.5, 10.5, 1.0, muted_ink, 0)
 
         // Clean warm-paper call-to-action pill at bottom
         let cta_w: f32 = measure_vec_str("CLICK OR PRESS ANY KEY TO PLAY", 13.0, 1.3)

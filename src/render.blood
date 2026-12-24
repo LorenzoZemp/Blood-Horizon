@@ -294,19 +294,20 @@ priv fn render_raycast_ground(
     let inv_f: f32 = 1.0 / CAM_FOCAL
     let r_hole: f32 = hr * (1.0 + clamp_f32(gulp, 0.0, 0.45) * 0.10)
     let r_hole2: f32 = r_hole * r_hole
-    let r_lens_w: f32 = r_hole * (2.55 + chaos * 0.35)
+    let r_lens_w: f32 = r_hole * (2.65 + chaos * 0.35)
     let r_lens_w2: f32 = r_lens_w * r_lens_w
-    // Visible, crisp asymmetric Doppler photon rim even at 0.8M starter scale (minimum 0.11m -> 3-4px cosmic glint!)
-    let shimmer_w: f32 = clamp_f32(r_hole * 0.044, 0.11, 0.34)
+    // Asymmetric relativistic Kerr Doppler photon crescent + volumetric gravitational light-absorption collar!
+    // ZERO uniform 360-degree neon-magenta stroke: receding side fades to pure obsidian velvet!
+    let shimmer_w: f32 = clamp_f32(r_hole * 0.048, 0.10, 0.38)
     let r_shim: f32 = r_hole + shimmer_w
     let r_shim2: f32 = r_shim * r_shim
-    let sheen_w: f32 = r_hole * 1.42
+    let sheen_w: f32 = r_hole * 1.52
     let sheen_w2: f32 = sheen_w * sheen_w
-    let small_rim_boost: f32 = if hr < 2.2 { 0.34 } else { 0.0 }
     let void_c: u32 = pack_rgba(3, 1, 7)
-    let violet_rim: u32 = pack_rgba(128, 38, 214)
-    let crimson_rim: u32 = pack_rgba(236, 26, 64)
-    let beam_hi: u32 = pack_rgba(255, 162, 192)
+    let abyss_inner: u32 = pack_rgba(16, 4, 28)
+    let violet_rim: u32 = pack_rgba(104, 24, 172)
+    let crimson_rim: u32 = pack_rgba(228, 22, 54)
+    let beam_hi: u32 = pack_rgba(255, 152, 176)
 
     let sy: u64 = 0
     while sy < FB_H {
@@ -344,19 +345,27 @@ priv fn render_raycast_ground(
                     dx_h_cur = wx - hx
                     d2_h_cur = dx_h_cur * dx_h_cur + dz_h2
                     if d2_h_cur < r_hole2 {
-                        // PURE OBSIDIAN-VOID EVENT HORIZON with asymmetric Kerr Doppler photon-ring beaming (never a flat uniform 2D stroke!)
+                        // PURE OBSIDIAN-VOID EVENT HORIZON with TRUE asymmetric Kerr Doppler beaming (receding half = pure pitch black!)
+                        // plus subtle deep-abyssal volumetric horizon depth inside the outer 22% of large voids!
                         let d_h: f32 = sqrt_f32(d2_h_cur)
                         let rn: f32 = d_h / max_f32(0.05, r_hole)
                         let vc: u32 = void_c
-                        let rn_cut: f32 = if hr < 2.2 { 0.86 } else { 0.945 }
-                        if rn > rn_cut {
+                        if rn > 0.76 {
                             let ang_v: f32 = atan2_f32(dz_h, dx_h_cur)
-                            let doppler: f32 = 0.5 + 0.5 * sin_f32(ang_v - elapsed * 2.1 + 0.9)
-                            let beam: f32 = doppler * doppler
-                            let rim_t: f32 = smoothstep_f32(rn_cut, 1.0, rn)
-                            let shim_c: u32 = lerp_rgba(violet_rim, crimson_rim, clamp_f32(0.28 + chaos * 0.45 + beam * 0.35, 0.0, 1.0))
-                            let lit_c: u32 = if beam > 0.66 { lerp_rgba(shim_c, beam_hi, (beam - 0.66) * 1.7) } else { shim_c }
-                            vc = lerp_rgba(void_c, lit_c, rim_t * rim_t * clamp_f32(0.18 + small_rim_boost + beam * 0.72 + chaos * 0.14, 0.0, 0.96))
+                            // Asymmetric Doppler crescent peaking on approaching upper-left/west-north arc, dropping to 0 on receding side!
+                            let dop_raw: f32 = 0.5 + 0.5 * sin_f32(ang_v - elapsed * 1.4 + 2.35)
+                            let dop_c: f32 = clamp_f32((dop_raw - 0.32) / 0.68, 0.0, 1.0)
+                            let beam: f32 = dop_c * dop_c * dop_c
+                            // Subtle volumetric deep-indigo inner throat gradient (breaks up flat #000000 sticker at 24M!)
+                            let throat_t: f32 = smoothstep_f32(0.76, 1.0, rn)
+                            vc = lerp_rgba(void_c, abyss_inner, throat_t * throat_t * (0.28 + beam * 0.42))
+                            let rn_cut: f32 = if hr < 2.2 { 0.85 } else { 0.935 }
+                            if rn > rn_cut && beam > 0.01 {
+                                let rim_t: f32 = smoothstep_f32(rn_cut, 1.0, rn)
+                                let shim_c: u32 = lerp_rgba(violet_rim, crimson_rim, clamp_f32(0.32 + chaos * 0.45 + beam * 0.35, 0.0, 1.0))
+                                let lit_c: u32 = if beam > 0.58 { lerp_rgba(shim_c, beam_hi, (beam - 0.58) * 1.45) } else { shim_c }
+                                vc = lerp_rgba(vc, lit_c, rim_t * rim_t * clamp_f32(beam * (0.88 + chaos * 0.14), 0.0, 0.96))
+                            }
                         }
                         fb_raw[row_off + sx] = vc
                         zbuf[row_off + sx] = t + r_hole * 2.4
@@ -384,9 +393,11 @@ priv fn render_raycast_ground(
                             let s1: f32 = sin_f32(eval_wx * 1.25 + cos_f32(eval_wz * 1.15) * 2.2) * cos_f32(eval_wz * 1.30 - sin_f32(eval_wx * 1.10) * 2.0)
                             let s2: f32 = sin_f32(eval_wx * 2.75 - eval_wz * 2.45 + s1 * 1.8) * cos_f32(eval_wz * 2.90 + eval_wx * 2.15)
                             let s3: f32 = sin_f32(eval_wx * 5.20 + eval_wz * 4.80) * 0.5
-                            let b_eff: f32 = bval + s1 * 0.19 + s2 * 0.11 + s3 * 0.045
+                            // Edge-weighted organic puddle noise: shapes ragged outer edges ONLY, NEVER punches murky olive-green holes inside thick blood!
+                            let edge_w: f32 = clamp_f32((0.88 - bval) * 2.2, 0.0, 1.0)
+                            let b_eff: f32 = bval + (s1 * 0.19 + s2 * 0.11 + s3 * 0.045) * edge_w
                             if b_eff > 0.56 {
-                                // Flat, crisp grounded crimson puddle hugging the terrain (never puffy gel!)
+                                // Flat, crisp grounded crimson puddle hugging the terrain (never puffy gel or olive bleed-through!)
                                 let cov: f32 = smoothstep_f32(0.56, 0.576, b_eff)
                                 let thick: f32 = clamp_f32((b_eff - 0.56) * 2.2, 0.0, 1.0)
                                 let wet_edge: u32 = pack_rgba(206, 14, 28)
@@ -397,42 +408,44 @@ priv fn render_raycast_ground(
                                 } else {
                                     lerp_rgba(ruby_mid, deep_crimson, (thick - 0.45) / 0.55)
                                 }
-                                let alpha: f32 = cov * (0.88 + thick * 0.09)
+                                let alpha: f32 = cov * (0.92 + thick * 0.07)
                                 col = lerp_rgba(col, fluid_c, alpha)
                             } else if b_eff > 0.465 {
-                                // Crisp fine micro-splatter droplets & subtle wet-surface absorption rim around impact zones!
+                                // Crisp fine micro-splatter droplets & clean neutral wet darkening (ZERO murky chartreuse/olive blend!)
                                 let spray_n: f32 = sin_f32(eval_wx * 9.4 + cos_f32(eval_wz * 8.7) * 2.1) * cos_f32(eval_wz * 9.8 - sin_f32(eval_wx * 8.3) * 1.9)
                                 if spray_n > 0.62 && b_eff > 0.49 {
-                                    col = lerp_rgba(col, pack_rgba(196, 12, 26), 0.82)
-                                } else if b_eff > 0.515 {
-                                    let wet_t: f32 = smoothstep_f32(0.515, 0.56, b_eff) * 0.24
-                                    col = lerp_rgba(col, pack_rgba(46, 16, 20), wet_t)
+                                    col = lerp_rgba(col, pack_rgba(196, 12, 26), 0.86)
+                                } else if b_eff > 0.525 {
+                                    let wet_t: f32 = smoothstep_f32(0.525, 0.56, b_eff)
+                                    col = scale_rgba(col, 1.0 - wet_t * 0.22)
                                 }
                             }
                         }
                     }
-                    // Subtle spacetime refraction sheen right outside the horizon (makes lensing unmistakable even on plain park grass!)
+                    // Volumetric dark gravitational light-absorption collar outside the event horizon (gives unmistakable 3D well depth on stone, grass & asphalt!)
                     if d2_h_cur < sheen_w2 {
                         let d_hs: f32 = sqrt_f32(d2_h_cur)
                         let sh_u: f32 = clamp_f32(1.0 - (d_hs - r_hole) / max_f32(0.08, sheen_w - r_hole), 0.0, 1.0)
-                        let ang_s: f32 = atan2_f32(dz_h, dx_h_cur)
-                        let ripple_s: f32 = 0.5 + 0.5 * sin_f32(ang_s * 4.0 - elapsed * 3.8 + d_hs * 2.2)
-                        col = lerp_rgba(col, pack_rgba(22, 10, 38), sh_u * sh_u * 0.16 * (0.65 + 0.35 * ripple_s))
+                        let sh_abs: f32 = sh_u * sh_u * sh_u
+                        col = lerp_rgba(col, pack_rgba(10, 3, 20), sh_abs * 0.48)
                     }
-                    // Asymmetric relativistic Doppler photon shimmer right at the obsidian lip (bright grazing crescent -> dark indigo velvet!)
+                    // TRUE asymmetric relativistic Doppler photon crescent right at the lip (0% on receding half -> luminous violet-crimson-rose on approaching arc!)
                     if d2_h_cur < r_shim2 {
                         let d_h: f32 = sqrt_f32(d2_h_cur)
                         let dr: f32 = d_h - r_hole
                         let u_s: f32 = clamp_f32(1.0 - dr / max_f32(0.025, shimmer_w), 0.0, 1.0)
                         let u3: f32 = u_s * u_s * u_s
                         let ang_g: f32 = atan2_f32(dz_h, dx_h_cur)
-                        let doppler_g: f32 = 0.5 + 0.5 * sin_f32(ang_g - elapsed * 2.1 + 0.9)
-                        let beam_g: f32 = doppler_g * doppler_g
-                        let crim_mix: f32 = clamp_f32(0.24 + chaos * 0.52 + beam_g * 0.36, 0.0, 1.0)
-                        let rim_col: u32 = lerp_rgba(violet_rim, crimson_rim, crim_mix)
-                        let final_rim: u32 = if beam_g > 0.72 { lerp_rgba(rim_col, beam_hi, (beam_g - 0.72) * 1.4) } else { rim_col }
-                        col = lerp_rgba(col, pack_rgba(8, 2, 16), u3 * 0.62)
-                        col = add_glow_rgba(col, final_rim, u3 * clamp_f32(0.18 + small_rim_boost + beam_g * 0.74 + chaos * 0.14, 0.0, 0.98))
+                        let dop_raw_g: f32 = 0.5 + 0.5 * sin_f32(ang_g - elapsed * 1.4 + 2.35)
+                        let dop_cg: f32 = clamp_f32((dop_raw_g - 0.32) / 0.68, 0.0, 1.0)
+                        let beam_g: f32 = dop_cg * dop_cg * dop_cg
+                        col = lerp_rgba(col, pack_rgba(6, 2, 14), u3 * 0.68)
+                        if beam_g > 0.01 {
+                            let crim_mix: f32 = clamp_f32(0.28 + chaos * 0.50 + beam_g * 0.35, 0.0, 1.0)
+                            let rim_col: u32 = lerp_rgba(violet_rim, crimson_rim, crim_mix)
+                            let final_rim: u32 = if beam_g > 0.56 { lerp_rgba(rim_col, beam_hi, (beam_g - 0.56) * 1.4) } else { rim_col }
+                            col = add_glow_rgba(col, final_rim, u3 * clamp_f32(beam_g * (0.94 + chaos * 0.14), 0.0, 1.0))
+                        }
                     }
                     if fog_t > 0.02 { col = lerp_rgba(col, atmo_tint, fog_t) }
                     fb_raw[row_off + sx] = col
@@ -1057,13 +1070,19 @@ pub fn render_frame(
                                     draw_cone_3d(mut fb_raw, mut zbuf, mut state, ox + bw * 0.16, oy + bh + 2.5, oz, ox + bw * 0.16, oy + bh + 8.8, oz, 0.40, pack_rgba(206, 214, 226), fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag)
                                     draw_lowpoly_sphere_3d(mut fb_raw, mut zbuf, mut state, ox - bw * 0.16, oy + bh + 11.3, oz, 0.55, 0.55, 0.55, pack_rgba(255, 52, 62), fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag)
                                 }
-                            } else {
-                                // Rare Executive Tower with Helipad deck (1 in 8 towers!)
+                            } else if !fg_podium {
+                                // Rare Executive Tower with Helipad deck (ONLY on tall non-podium towers -> max 1-2 helipads downtown!)
                                 draw_box_3d(mut fb_raw, mut zbuf, mut state, ox, oy + bh + 0.45, oz, bw * 0.52, 0.45, bd * 0.52, 1.0, 0.0, scale_rgba(c1, 0.88), scale_rgba(c1, 0.82), fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag, 1, false)
                                 draw_box_3d(mut fb_raw, mut zbuf, mut state, ox, oy + bh + 0.92, oz, bw * 0.36, 0.14, bd * 0.36, 1.0, 0.0, pack_rgba(78, 86, 98), pack_rgba(64, 70, 82), fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag, 1, false)
                                 draw_box_3d(mut fb_raw, mut zbuf, mut state, ox - 1.1, oy + bh + 1.08, oz, 0.26, 0.05, 1.45, 1.0, 0.0, pack_rgba(248, 214, 96), pack_rgba(248, 214, 96), fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag, 1, true)
                                 draw_box_3d(mut fb_raw, mut zbuf, mut state, ox + 1.1, oy + bh + 1.08, oz, 0.26, 0.05, 1.45, 1.0, 0.0, pack_rgba(248, 214, 96), pack_rgba(248, 214, 96), fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag, 1, true)
                                 draw_box_3d(mut fb_raw, mut zbuf, mut state, ox, oy + bh + 1.08, oz, 1.15, 0.05, 0.26, 1.0, 0.0, pack_rgba(248, 214, 96), pack_rgba(248, 214, 96), fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag, 1, true)
+                            } else {
+                                // Handcrafted foreground podium terrace: crisp skylight dome + silver HVAC chiller units (no stamped H pads!)
+                                draw_box_3d(mut fb_raw, mut zbuf, mut state, ox, oy + bh + 0.45, oz, bw * 0.52, 0.45, bd * 0.52, 1.0, 0.0, scale_rgba(c1, 0.88), scale_rgba(c1, 0.82), fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag, 1, false)
+                                draw_box_3d(mut fb_raw, mut zbuf, mut state, ox - bw * 0.16, oy + bh + 1.05, oz, bw * 0.18, 0.42, bd * 0.26, 1.0, 0.0, pack_rgba(148, 224, 250), pack_rgba(116, 198, 232), fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag, 1, true)
+                                draw_box_3d(mut fb_raw, mut zbuf, mut state, ox + bw * 0.20, oy + bh + 1.10, oz - bd * 0.14, 1.15, 0.48, 0.95, 1.0, 0.0, pack_rgba(188, 194, 204), pack_rgba(156, 162, 172), fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag, 1, false)
+                                draw_box_3d(mut fb_raw, mut zbuf, mut state, ox + bw * 0.20, oy + bh + 1.10, oz + bd * 0.18, 0.95, 0.42, 0.85, 1.0, 0.0, pack_rgba(176, 182, 192), pack_rgba(148, 154, 164), fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag, 1, false)
                             }
                         }
                     }
@@ -1431,11 +1450,11 @@ pub fn render_frame(
                         if mk == PK_ACCRETION {
                             // Suppressed 1px speckle dust so black-hole rim stays razor-clean & Donut-County crisp!
                         } else if mk == PK_BLOOD_BURST || mk == PK_BLOOD_STREAM || mk == PK_FOAM || mk == PK_INTESTINE {
-                            // Dynamic 5-tap velocity-streaked aerodynamic liquid ribbon (sharp pointed shear tails, ZERO rounded jelly globs!)
-                            let r_sc: f32 = clamp_f32(meta_owner(m).to_f32() * 0.01, 0.42, 1.45)
-                            let life_f: f32 = clamp_f32(meta_life(m).to_f32() / 24.0, 0.45, 1.0)
-                            let world_r: f32 = 0.19 + min_f32(hr, 5.5) * 0.026
-                            let rad_f: f32 = clamp_f32((world_r * iz + 1.4) * r_sc * life_f, 2.2, 8.2)
+                            // Dynamic 5-tap velocity-streaked aerodynamic liquid ribbon (cohesive bold ribbons at 11-24M, ZERO pixel-thin confetti!)
+                            let r_sc: f32 = clamp_f32(meta_owner(m).to_f32() * 0.01, 0.45, 1.45)
+                            let life_f: f32 = clamp_f32(meta_life(m).to_f32() / 22.0, 0.48, 1.0)
+                            let world_r: f32 = 0.20 + min_f32(hr, 12.0) * 0.036
+                            let rad_f: f32 = clamp_f32((world_r * iz + 1.6) * r_sc * life_f, 2.6, 8.6)
                             let twx: f32 = wx - p_vel[P_OFF_X + di] * 0.095
                             let twy: f32 = max_f32(0.05, wy_p - p_vel[P_OFF_Y + di] * 0.095)
                             let twz: f32 = wz - p_vel[P_OFF_Z + di] * 0.095
@@ -1491,9 +1510,9 @@ pub fn render_frame(
                                 sub += 1
                             }
                         } else if mk == PK_DEBRIS {
-                            // Crisp, compact warm-cream faceted 3D Donut-County dust puffs (cleanly distinct from building rubble!)
-                            let life_d: f32 = clamp_f32(meta_life(m).to_f32() / 160.0, 0.16, 1.0)
-                            let puff_r: f32 = clamp_f32((0.38 + min_f32(hr, 16.0) * 0.052) * life_d, 0.28, 1.28)
+                            // Crisp faceted 3D low-poly Donut-County seismic dust billows (scales boldly for 20-story skyscraper collapse!)
+                            let life_d: f32 = clamp_f32(meta_life(m).to_f32() / 160.0, 0.18, 1.0)
+                            let puff_r: f32 = clamp_f32((0.40 + min_f32(hr, 24.0) * 0.095) * life_d, 0.30, 2.65)
                             draw_lowpoly_sphere_3d(mut fb_raw, mut zbuf, mut state, wx, max_f32(puff_r * 0.65, wy_p), wz, puff_r, puff_r * 0.80, puff_r, col, fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, 0.0)
                         } else if mk == PK_GIB {
                             if cam_dist < 74.0 && sx >= 0 && sx < w_i6 && sy >= 0 && sy < h_i6 {
