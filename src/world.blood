@@ -716,4 +716,7 @@ pub fn build_world(
     state[ST_DYN_CURSOR] = 1200.0
     state[ST_ACTIVE_PTS] = 1200.0
     state[ST_ACC_COUNT] = 1200.0
+
+    // Guarantee zero pedestrians or animals spawn clipping inside any building, car, or prop!
+    enforce_initial_crowd_clearance(mut crowd, cr_cur, bldgs, bl_cur, vehs, vh_cur, props, pr_cur)
 }

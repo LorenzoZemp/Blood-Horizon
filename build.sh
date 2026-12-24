@@ -10,8 +10,8 @@ blood build blood_horizon.root --target wasm32-unknown-unknown --emit cdylib --o
 RAW_BEFORE=$(wc -c < game.raw.wasm | tr -d ' ')
 echo "Pre-wasm-opt size: ${RAW_BEFORE} bytes"
 
-if command -v wasm-opt >/dev/null 2>&1; then
-  wasm-opt -Oz \
+if [ "${USE_WASM_OPT:-0}" = "1" ] && command -v wasm-opt >/dev/null 2>&1; then
+  wasm-opt -O1 \
     --enable-simd \
     --enable-bulk-memory \
     --enable-nontrapping-float-to-int \
@@ -27,5 +27,7 @@ fi
 
 RAW_BYTES=$(wc -c < game.wasm | tr -d ' ')
 GZIP_BYTES=$(gzip -9 -n -c game.wasm | wc -c | tr -d ' ')
-echo "Final game.wasm raw size:  ${RAW_BYTES} bytes ($(awk "BEGIN{printf \"%.2f\", ${RAW_BYTES}/1024}") KB)"
-echo "Final game.wasm gzip size: ${GZIP_BYTES} bytes ($(awk "BEGIN{printf \"%.2f\", ${GZIP_BYTES}/1024}") KB)"
+RAW_KB=$(python3 -c "print(f'{${RAW_BYTES}/1024:.2f}')")
+GZIP_KB=$(python3 -c "print(f'{${GZIP_BYTES}/1024:.2f}')")
+echo "Final game.wasm raw size:  ${RAW_BYTES} bytes (${RAW_KB} KB)"
+echo "Final game.wasm gzip size: ${GZIP_BYTES} bytes (${GZIP_KB} KB)"

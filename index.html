@@ -35,6 +35,7 @@
     const MAX_VEHICLES = 768, VEH_STRIDE = 16;
     const MAX_BUILDINGS = 1024, BLDG_STRIDE = 16;
     const MAX_PROPS = 1536, PROP_STRIDE = 12;
+    const MAX_CHUNKS = 768, CHUNK_STRIDE = 16;
     const BLOOD_N = 192 * 192;
     const SWALLOW_LOG_MAX = 512;
     const PILE_BINS = 960;
@@ -73,6 +74,7 @@
     const pVeh = alloc(MAX_VEHICLES * VEH_STRIDE * 4);
     const pBldg = alloc(MAX_BUILDINGS * BLDG_STRIDE * 4);
     const pProps = alloc(MAX_PROPS * PROP_STRIDE * 4);
+    const pChunks = alloc(MAX_CHUNKS * CHUNK_STRIDE * 4);
     const pBlood = alloc(BLOOD_N * 4);
     const pLog = alloc(SWALLOW_LOG_MAX * 4);
     const pPile = alloc(PILE_BINS * 4);
@@ -96,6 +98,7 @@
         pVeh, MAX_VEHICLES * VEH_STRIDE,
         pBldg, MAX_BUILDINGS * BLDG_STRIDE,
         pProps, MAX_PROPS * PROP_STRIDE,
+        pChunks, MAX_CHUNKS * CHUNK_STRIDE,
         pBlood, BLOOD_N,
         pAuState, AUDIO_STATE_LEN,
         seed >>> 0,
@@ -205,6 +208,7 @@
         pVeh, MAX_VEHICLES * VEH_STRIDE,
         pBldg, MAX_BUILDINGS * BLDG_STRIDE,
         pProps, MAX_PROPS * PROP_STRIDE,
+        pChunks, MAX_CHUNKS * CHUNK_STRIDE,
         pBlood, BLOOD_N,
         pLog, SWALLOW_LOG_MAX,
         pPile, PILE_BINS,

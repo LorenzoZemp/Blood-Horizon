@@ -36,13 +36,12 @@ priv fn shade_ground_px(wx: f32, wz: f32, elapsed: f32, chaos: f32) -> u32 {
         if island_d < 394.0 { return pack_rgba(242, 224, 178) }
         if island_d < 398.0 { return pack_rgba(196, 172, 128) }
         if island_d < 412.0 {
-            let crest: f32 = sin_f32(island_d * 2.1 - elapsed * 2.8) + 0.35 * sin_f32(wx * 0.18 + wz * 0.14)
-            return if crest > 0.35 { pack_rgba(238, 250, 255) } else { pack_rgba(84, 188, 224) }
+            let crest: f32 = sin_f32(island_d * 1.4 - elapsed * 2.2) + 0.35 * sin_f32(wx * 0.14 + wz * 0.12)
+            return if crest > 0.72 { pack_rgba(222, 246, 255) } else { pack_rgba(84, 188, 224) }
         }
         if island_d < 540.0 {
-            let wv: f32 = 0.94 + 0.08 * sin_f32(wx * 0.11 + elapsed * 1.5) * cos_f32(wz * 0.11)
-            let glint: bool = sin_f32(wx * 0.42 + elapsed * 2.1) * cos_f32(wz * 0.38 - elapsed * 1.7) > 0.90
-            return if glint { pack_rgba(196, 238, 252) } else { pack_rgba_f32(52.0 * wv, 162.0 * wv, 212.0 * wv) }
+            let wv: f32 = 0.96 + 0.05 * sin_f32(wx * 0.08 + elapsed * 1.2 + sin_f32(wz * 0.07) * 1.4)
+            return pack_rgba_f32(52.0 * wv, 162.0 * wv, 212.0 * wv)
         }
         return pack_rgba(32, 98, 168)
     }
@@ -77,25 +76,27 @@ priv fn shade_ground_px(wx: f32, wz: f32, elapsed: f32, chaos: f32) -> u32 {
             }
         } else if (abs_f32(awx - 3.35) < 0.72 && awz > 6.5 && awz < 26.0)
             || (abs_f32(awz - 3.35) < 0.72 && awx > 6.5 && awx < 26.0) {
-            // Organic multi-tone flowerbeds (leafy dark-green shrubs + clustered tiny pastel blossoms)
+            // Clean storybook flowerbeds: soft curved bush clusters + delicate circular blossoms (zero blocky tiles!)
             let along: f32 = if awx < 4.6 { wz + 40.0 } else { wx + 40.0 }
             let across: f32 = if awx < 4.6 { wx + 40.0 } else { wz + 40.0 }
-            let ci_b: u32 = std.f32.floor(along * 2.2).to_u32()
-            let cj_b: u32 = std.f32.floor(across * 2.2).to_u32()
-            let h: u32 = hash_u32(ci_b * 73 + cj_b * 139)
-            let wave: f32 = sin_f32(along * 2.9 + (h & 7).to_f32()) * cos_f32(across * 3.1)
-            if (h & 7) < 3 && wave > 0.18 {
-                c = match ((h >> 3) % 5) {
-                    0 => pack_rgba(238, 102, 106),
-                    1 => pack_rgba(248, 222, 92),
-                    2 => pack_rgba(244, 154, 198),
-                    3 => pack_rgba(186, 138, 228),
-                    _ => pack_rgba(250, 246, 234),
+            let cx_f: f32 = std.f32.floor(along * 1.5) + 0.5
+            let cz_f: f32 = std.f32.floor(across * 1.5) + 0.5
+            let dx_f: f32 = along * 1.5 - cx_f
+            let dz_f: f32 = across * 1.5 - cz_f
+            let r2_f: f32 = dx_f * dx_f + dz_f * dz_f
+            let h: u32 = hash_u32(cx_f.to_u32() * 73 + cz_f.to_u32() * 139)
+            if r2_f < 0.075 && (h & 3) < 2 {
+                c = match ((h >> 2) % 5) {
+                    0 => pack_rgba(244, 118, 126),
+                    1 => pack_rgba(252, 228, 108),
+                    2 => pack_rgba(248, 168, 206),
+                    3 => pack_rgba(196, 154, 236),
+                    _ => pack_rgba(252, 248, 236),
                 }
-            } else if wave > -0.25 {
-                c = if (h & 1) == 0 { pack_rgba(68, 128, 64) } else { pack_rgba(82, 146, 74) }
+            } else if r2_f < 0.36 {
+                c = if (h & 1) == 0 { pack_rgba(78, 148, 76) } else { pack_rgba(92, 166, 86) }
             } else {
-                c = pack_rgba(98, 74, 52)
+                c = pack_rgba(72, 134, 68)
             }
         } else {
             let stripe: u32 = ((wx + 60.0) * 0.35).to_u32() & 1
@@ -227,20 +228,48 @@ priv fn render_raycast_ground(
                 let col: u32 = shade_ground_px(wx, wz, elapsed, chaos)
                 if !is_title {
                     let bval: f32 = sample_blood_bilinear(blood_grid, wx, wz)
-                    if bval > 0.06 {
-                        let pool_t: f32 = clamp_f32((bval - 0.06) * 1.48, 0.0, 1.0)
-                        let bc: u32 = if bval < 0.22 {
-                            // Crisp glossy dark viscous meniscus border!
-                            pack_rgba(116, 4, 14)
-                        } else {
-                            lerp_rgba(blood_edge, blood_deep, clamp_f32((bval - 0.22) * 0.72, 0.0, 1.0))
+                    if bval > 0.10 {
+                        // Hyper-realistic fluid-sim ground splats with procedural splash-finger edges, surface-tension meniscus & glossy wet specular!
+                        let b_dx: f32 = sample_blood_bilinear(blood_grid, wx + 0.55, wz) - sample_blood_bilinear(blood_grid, wx - 0.55, wz)
+                        let b_dz: f32 = sample_blood_bilinear(blood_grid, wx, wz + 0.55) - sample_blood_bilinear(blood_grid, wx, wz - 0.55)
+                        // Multi-scale organic splash-finger boundary perturbation (creates crisp fluid-sim ground splats!)
+                        let splat1: f32 = sin_f32(wx * 1.15 + cos_f32(wz * 0.95) * 2.1) * cos_f32(wz * 1.05 - sin_f32(wx * 0.88) * 1.9)
+                        let splat2: f32 = sin_f32(wx * 2.85 - wz * 2.40 + sin_f32(wz * 1.75) * 1.6) * cos_f32(wz * 2.65 + wx * 1.95)
+                        let rip_x: f32 = sin_f32(wx * 2.6 - elapsed * 2.2 + cos_f32(wz * 2.2) * 1.3) * 0.10
+                        let rip_z: f32 = cos_f32(wz * 2.5 + elapsed * 1.9 + sin_f32(wx * 2.1) * 1.3) * 0.10
+                        let b_eff: f32 = bval + splat1 * 0.11 + splat2 * 0.055 + (rip_x + rip_z) * 0.22
+                        if b_eff > 0.22 {
+                            // Ultra-crisp wet liquid surface-tension contact edge (no airbrushed blur!)
+                            let cov: f32 = smoothstep_f32(0.22, 0.265, b_eff)
+                            let thick: f32 = clamp_f32((b_eff - 0.22) * 1.35, 0.0, 1.0)
+                            let shallow_red: u32 = pack_rgba(255, 20, 32)
+                            let deep_red: u32 = pack_rgba(196, 6, 18)
+                            let fluid_c: u32 = lerp_rgba(shallow_red, deep_red, thick * 0.78)
+                            // Meniscus edge curvature + internal flow ripples
+                            let edge_bump: f32 = clamp_f32(1.0 - (b_eff - 0.22) * 7.5, 0.0, 1.0)
+                            let nx: f32 = -(b_dx * (3.0 + edge_bump * 5.0) + rip_x * 1.8 + splat2 * 0.28)
+                            let nz: f32 = -(b_dz * (3.0 + edge_bump * 5.0) + rip_z * 1.8 + splat1 * 0.24)
+                            let ny: f32 = 1.0
+                            let inv_n: f32 = 1.0 / sqrt_f32(nx * nx + ny * ny + nz * nz)
+                            let nnx: f32 = nx * inv_n
+                            let nny: f32 = ny * inv_n
+                            let nnz: f32 = nz * inv_n
+                            // Crisp angled sun specular along curved meniscus rim & glossy ripples!
+                            let ndh: f32 = max_f32(0.0, nnx * -0.44 + nny * 0.78 + nnz * -0.44)
+                            let s2: f32 = ndh * ndh
+                            let s8: f32 = s2 * s2 * s2 * s2
+                            let spec_hi: f32 = s8 * s8 * s8 * s8
+                            let fres: f32 = clamp_f32((1.0 - nny) * 2.6, 0.0, 0.45)
+                            let shaded: u32 = lerp_rgba(fluid_c, pack_rgba(255, 84, 96), clamp_f32(s8 * 0.24, 0.0, 0.22))
+                            if fres > 0.14 {
+                                shaded = lerp_rgba(shaded, pack_rgba(226, 244, 255), (fres - 0.14) * 0.34)
+                            }
+                            if spec_hi > 0.10 {
+                                shaded = lerp_rgba(shaded, pack_rgba(255, 252, 254), clamp_f32((spec_hi - 0.10) * 1.7, 0.0, 0.92))
+                            }
+                            let alpha: f32 = cov * (0.76 + thick * 0.22)
+                            col = lerp_rgba(col, shaded, alpha)
                         }
-                        // Swirling liquid flow-streaks glistening across pooled blood!
-                        let sheen: f32 = sin_f32(wx * 1.15 + wz * 0.95 - elapsed * 3.4 + sin_f32(wz * 0.55) * 1.6)
-                        if sheen > 0.80 && bval > 0.28 {
-                            bc = lerp_rgba(bc, pack_rgba(255, 206, 214), 0.48)
-                        }
-                        col = lerp_rgba(col, bc, pool_t * 0.94)
                     }
                 }
                 if fog_t > 0.02 { col = lerp_rgba(col, bot_c, fog_t) }
@@ -301,9 +330,9 @@ priv fn apply_depth_outlines(mut fb_raw: [u32], zbuf: [f32]) {
             let idx: u64 = row + x
             let z: f32 = zbuf[idx]
             if z < 450.0 {
-                let thr: f32 = z * 0.08 + 0.38
+                let thr: f32 = z * 0.09 + 0.42
                 if (zbuf[idx + 1] - z > thr) || (zbuf[idx + w_i] - z > thr) {
-                    fb_raw[idx] = scale_rgba(fb_raw[idx], 0.68)
+                    fb_raw[idx] = scale_rgba(fb_raw[idx], 0.76)
                 }
             }
             x += 1
@@ -400,44 +429,28 @@ priv fn render_spew(state: [f32], p_pos: [f32], p_col: [u32], p_meta: [u32], pil
     }
 }
 
-/// Authentic PlayStation 1 post-processing filter:
-/// 4x4 ordered Bayer dithering + 15-bit RGB555 quantization + subtle CRT scanlines + soft vignette!
-priv fn bayer4x4(x: u64, y: u64) -> i32 {
-    let idx: u64 = ((y & 3) << 2) | (x & 3)
-    match idx {
-        0 => -4, 1 => 0, 2 => -3, 3 => 1,
-        4 => 2, 5 => -2, 6 => 3, 7 => -1,
-        8 => -2, 9 => 1, 10 => -4, 11 => 0,
-        12 => 3, 13 => -1, 14 => 2, _ => -3,
-    }
-}
-
-priv fn apply_ps1_filter(mut fb: [u32]) {
+/// Crisp storybook cinematic post-grade: soft warm vignette + `pkg/timeline` slow-mo / destruction crimson-gold rim pulse!
+priv fn apply_cinematic_grade(mut fb: [u32], impact_flash: f32, time_scale: f32) {
     let inv_hw: f32 = 2.0 / FB_W.to_f32()
     let inv_hh: f32 = 2.0 / FB_H.to_f32()
+    let slow_t: f32 = clamp_f32((1.0 - time_scale) * 1.35, 0.0, 1.0)
+    let rim_col: u32 = pack_rgba(255, 68, 48)
     let y: u64 = 0
     while y < FB_H {
         let ny: f32 = y.to_f32() * inv_hh - 1.0
         let ny2: f32 = ny * ny
-        let scan: f32 = if (y & 1) == 1 { 0.90 } else { 1.03 }
         let row_off: u64 = y * FB_W
         let x: u64 = 0
         while x < FB_W {
             let nx: f32 = x.to_f32() * inv_hw - 1.0
-            let vig: f32 = clamp_f32(1.0 - 0.16 * (nx * nx + ny2), 0.72, 1.0) * scan
-            let d: i32 = bayer4x4(x, y)
-            let p: u32 = fb[row_off + x]
-            let r_i: i32 = ((p & 0xFF).to_f32() * vig).to_i32() + d
-            let g_i: i32 = (((p >> 8) & 0xFF).to_f32() * vig).to_i32() + d
-            let b_i: i32 = (((p >> 16) & 0xFF).to_f32() * vig).to_i32() + d
-            let rc: u32 = (if r_i < 0 { 0 } else if r_i > 255 { 255 } else { r_i }).to_u32()
-            let gc: u32 = (if g_i < 0 { 0 } else if g_i > 255 { 255 } else { g_i }).to_u32()
-            let bc: u32 = (if b_i < 0 { 0 } else if b_i > 255 { 255 } else { b_i }).to_u32()
-            // 15-bit RGB555 quantization
-            let rq: u32 = (rc & 0xF8) | (rc >> 5)
-            let gq: u32 = (gc & 0xF8) | (gc >> 5)
-            let bq: u32 = (bc & 0xF8) | (bc >> 5)
-            fb[row_off + x] = 0xFF00_0000 | (bq << 16) | (gq << 8) | rq
+            let r2: f32 = nx * nx + ny2
+            let vig: f32 = clamp_f32(1.0 - (0.11 + slow_t * 0.14) * r2, 0.68, 1.0)
+            let p: u32 = scale_rgba(fb[row_off + x], vig)
+            if impact_flash > 0.01 && r2 > 0.35 {
+                let edge_w: f32 = clamp_f32((r2 - 0.35) * 0.85, 0.0, 1.0) * impact_flash * 0.42
+                p = add_glow_rgba(p, rim_col, edge_w)
+            }
+            fb[row_off + x] = p
             x += 1
         }
         y += 1
@@ -454,6 +467,7 @@ pub fn render_frame(
     vehs: [f32],
     bldgs: [f32],
     props: [f32],
+    chunks: [f32],
     blood_grid: [f32],
     pile_h: [f32],
     mut fb_raw: [u32],
@@ -557,7 +571,8 @@ pub fn render_frame(
         ci_sh += 1
     }
 
-    // === PASS 2: BUILDINGS (Solid 3D Software Meshes + Curved Vertex Spaghettification!) ===
+    // === PASS 2: BUILDINGS (Solid 3D Software Meshes + Progressive Shearing, Shudder & Spaghettification!) ===
+    let n_gen: noise.Noise = noise.Noise { seed: std.f32.to_bits(state[ST_NOISE_SEED]) }
     let bi: u64 = 0
     while bi < bl_cnt {
         let b: u64 = bi * BLDG_STRIDE
@@ -567,7 +582,7 @@ pub fn render_frame(
             let oy: f32 = bldgs[b + BF_Y]
             let oz: f32 = bldgs[b + BF_Z]
             let bw: f32 = bldgs[b + BF_W]
-            let bh: f32 = bldgs[b + BF_H]
+            let full_bh: f32 = bldgs[b + BF_H]
             let bd: f32 = bldgs[b + BF_D]
             let rad: f32 = bldgs[b + BF_RADIUS]
             let kind: u32 = bldgs[b + BF_KIND].to_u32()
@@ -575,6 +590,17 @@ pub fn render_frame(
                 let c1: u32 = std.f32.to_bits(bldgs[b + BF_COL1])
                 let c2: u32 = std.f32.to_bits(bldgs[b + BF_COL2])
                 let spag: f32 = if st == ES_PULLING { bldgs[b + BF_SWALLOW_T] } else { 0.0 }
+                let bh: f32 = if spag > 0.30 && kind <= BK_SKYSCRAPER {
+                    full_bh * clamp_f32(1.0 - (spag - 0.30) * 0.92, 0.24, 1.0)
+                } else {
+                    full_bh
+                }
+                if spag > 0.01 && kind <= BK_SKYSCRAPER {
+                    let sh_amp: f32 = (0.18 + spag * 0.45) * min_f32(1.8, bw * 0.08)
+                    ox += n_gen.wiggle(18.0, sh_amp, 2, 0.5, (elapsed + bi.to_f32() * 0.37).to_f64())
+                    oz += n_gen.wiggle(18.0, sh_amp, 2, 0.5, (elapsed + bi.to_f32() * 0.71 + 4.0).to_f64())
+                }
+                let sheared_top_c: u32 = if spag >= 0.36 { pack_rgba(136, 48, 46) } else { scale_rgba(c1, 1.10) }
                 if kind == BK_CORE {
                     draw_foliage_dome_3d(mut fb_raw, mut zbuf, mut state, ox, oy + 14.0, oz, 36.0, 22.0, 36.0, c1, fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag)
                 } else if kind == BK_CRUST {
@@ -583,25 +609,29 @@ pub fn render_frame(
                 } else {
                     let seed: u32 = std.f32.to_bits(bldgs[b + BF_SEED])
                     if kind == BK_SKYSCRAPER {
-                        // Art-Deco stepped skyscraper silhouette with vertical corner ribs & mechanical deck!
                         let low_h: f32 = bh * 0.68
                         let mid_h: f32 = bh * 0.20
                         let up_h: f32 = bh * 0.12
                         let rib_c: u32 = scale_rgba(c1, 0.90)
-                        draw_box_3d(mut fb_raw, mut zbuf, mut state, ox, oy + low_h * 0.5, oz, bw * 0.5, low_h * 0.5, bd * 0.5, 1.0, 0.0, scale_rgba(c1, 1.08), c1, fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag, 5, false)
-                        draw_box_3d(mut fb_raw, mut zbuf, mut state, ox, oy + low_h + mid_h * 0.5, oz, bw * 0.39, mid_h * 0.5, bd * 0.39, 1.0, 0.0, scale_rgba(c1, 1.12), scale_rgba(c1, 1.02), fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag, 3, false)
-                        draw_box_3d(mut fb_raw, mut zbuf, mut state, ox, oy + low_h + mid_h + up_h * 0.5, oz, bw * 0.25, up_h * 0.5, bd * 0.25, 1.0, 0.0, scale_rgba(c1, 1.16), scale_rgba(c1, 1.08), fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag, 2, false)
+                        draw_box_3d(mut fb_raw, mut zbuf, mut state, ox, oy + low_h * 0.5, oz, bw * 0.5, low_h * 0.5, bd * 0.5, 1.0, 0.0, if spag >= 0.52 { sheared_top_c } else { scale_rgba(c1, 1.08) }, c1, fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag, 5, false)
+                        if spag < 0.55 {
+                            draw_box_3d(mut fb_raw, mut zbuf, mut state, ox, oy + low_h + mid_h * 0.5, oz, bw * 0.39, mid_h * 0.5, bd * 0.39, 1.0, 0.0, sheared_top_c, scale_rgba(c1, 1.02), fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag, 3, false)
+                        }
+                        if spag < 0.38 {
+                            draw_box_3d(mut fb_raw, mut zbuf, mut state, ox, oy + low_h + mid_h + up_h * 0.5, oz, bw * 0.25, up_h * 0.5, bd * 0.25, 1.0, 0.0, scale_rgba(c1, 1.16), scale_rgba(c1, 1.08), fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag, 2, false)
+                        }
                         let fy: f32 = 4.5
                         while fy < low_h - 2.0 {
                             draw_box_3d(mut fb_raw, mut zbuf, mut state, ox, oy + fy, oz, bw * 0.515, 0.95, bd * 0.515, 1.0, 0.0, c2, c2, fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag, 1, true)
                             fy += 7.8
                         }
-                        let fy2: f32 = low_h + 3.5
-                        while fy2 < low_h + mid_h - 1.5 {
-                            draw_box_3d(mut fb_raw, mut zbuf, mut state, ox, oy + fy2, oz, bw * 0.405, 0.85, bd * 0.405, 1.0, 0.0, c2, c2, fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag, 1, true)
-                            fy2 += 6.6
+                        if spag < 0.55 {
+                            let fy2: f32 = low_h + 3.5
+                            while fy2 < low_h + mid_h - 1.5 {
+                                draw_box_3d(mut fb_raw, mut zbuf, mut state, ox, oy + fy2, oz, bw * 0.405, 0.85, bd * 0.405, 1.0, 0.0, c2, c2, fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag, 1, true)
+                                fy2 += 6.6
+                            }
                         }
-                        // 4 vertical Art-Deco corner ribs
                         let rx_s: f32 = -1.0
                         while rx_s <= 1.0 {
                             let rz_s: f32 = -1.0
@@ -611,24 +641,28 @@ pub fn render_frame(
                             }
                             rx_s += 2.0
                         }
-                        // Helipad/mechanical crown + tapered spire + blinking red beacon
-                        draw_frustum_6(mut fb_raw, mut zbuf, mut state, ox, oy + bh, oz, bw * 0.16, bd * 0.16, ox, oy + bh + 1.2, oz, bw * 0.14, bd * 0.14, 1.0, 0.0, pack_rgba(92, 98, 108), true, false, fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag)
-                        draw_cone_3d(mut fb_raw, mut zbuf, mut state, ox, oy + bh + 1.0, oz, ox, oy + bh + bh * 0.24, oz, 1.6, pack_rgba(220, 228, 240), fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag)
-                        let blink: bool = ((elapsed * 2.5 + seed.to_f32()).to_u32() & 1) == 0
-                        if blink {
-                            draw_lowpoly_sphere_3d(mut fb_raw, mut zbuf, mut state, ox, oy + bh + bh * 0.25, oz, 1.1, 1.1, 1.1, pack_rgba(255, 42, 42), fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag)
+                        if spag < 0.25 {
+                            draw_frustum_6(mut fb_raw, mut zbuf, mut state, ox, oy + bh, oz, bw * 0.16, bd * 0.16, ox, oy + bh + 1.2, oz, bw * 0.14, bd * 0.14, 1.0, 0.0, pack_rgba(92, 98, 108), true, false, fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag)
+                            draw_cone_3d(mut fb_raw, mut zbuf, mut state, ox, oy + bh + 1.0, oz, ox, oy + bh + bh * 0.24, oz, 1.6, pack_rgba(220, 228, 240), fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag)
+                            let blink: bool = ((elapsed * 2.5 + seed.to_f32()).to_u32() & 1) == 0
+                            if blink {
+                                draw_lowpoly_sphere_3d(mut fb_raw, mut zbuf, mut state, ox, oy + bh + bh * 0.25, oz, 1.1, 1.1, 1.1, pack_rgba(255, 42, 42), fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag)
+                            }
                         }
                     } else {
                         let segs: u32 = if kind == BK_MIDRISE { 5 } else { 3 }
-                        draw_box_3d(mut fb_raw, mut zbuf, mut state, ox, oy + bh * 0.5, oz, bw * 0.5, bh * 0.5, bd * 0.5, 1.0, 0.0, scale_rgba(c1, 1.10), c1, fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag, segs, false)
+                        draw_box_3d(mut fb_raw, mut zbuf, mut state, ox, oy + bh * 0.5, oz, bw * 0.5, bh * 0.5, bd * 0.5, 1.0, 0.0, sheared_top_c, c1, fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag, segs, false)
                         if kind == BK_HOUSE {
                             let trim_c: u32 = pack_rgba(248, 244, 236)
                             let win_c: u32 = pack_rgba(164, 224, 248)
-                            draw_pitched_roof_3d(mut fb_raw, mut zbuf, mut state, ox, oy + bh, oz, bw * 0.58, bh * 0.54, bd * 0.58, c2, fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag)
-                            // Ridge beam + chimney + brick chimney cap
-                            draw_box_3d(mut fb_raw, mut zbuf, mut state, ox, oy + bh + bh * 0.54, oz, bw * 0.59, 0.14, 0.22, 1.0, 0.0, scale_rgba(c2, 0.78), scale_rgba(c2, 0.78), fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag, 1, false)
-                            draw_box_3d(mut fb_raw, mut zbuf, mut state, ox + bw * 0.28, oy + bh + bh * 0.42, oz - bd * 0.2, 0.72, 1.6, 0.72, 1.0, 0.0, pack_rgba(168, 72, 58), pack_rgba(154, 62, 48), fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag, 1, false)
-                            draw_box_3d(mut fb_raw, mut zbuf, mut state, ox + bw * 0.28, oy + bh + bh * 0.42 + 1.68, oz - bd * 0.2, 0.88, 0.18, 0.88, 1.0, 0.0, pack_rgba(116, 52, 42), pack_rgba(116, 52, 42), fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag, 1, false)
+                            if spag < 0.38 {
+                                draw_pitched_roof_3d(mut fb_raw, mut zbuf, mut state, ox, oy + bh, oz, bw * 0.58, bh * 0.54, bd * 0.58, c2, fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag)
+                                draw_box_3d(mut fb_raw, mut zbuf, mut state, ox, oy + bh + bh * 0.54, oz, bw * 0.59, 0.14, 0.22, 1.0, 0.0, scale_rgba(c2, 0.78), scale_rgba(c2, 0.78), fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag, 1, false)
+                            }
+                            if spag < 0.20 {
+                                draw_box_3d(mut fb_raw, mut zbuf, mut state, ox + bw * 0.28, oy + bh + bh * 0.42, oz - bd * 0.2, 0.72, 1.6, 0.72, 1.0, 0.0, pack_rgba(168, 72, 58), pack_rgba(154, 62, 48), fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag, 1, false)
+                                draw_box_3d(mut fb_raw, mut zbuf, mut state, ox + bw * 0.28, oy + bh + bh * 0.42 + 1.68, oz - bd * 0.2, 0.88, 0.18, 0.88, 1.0, 0.0, pack_rgba(116, 52, 42), pack_rgba(116, 52, 42), fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag, 1, false)
+                            }
                             // Porch step, roof overhang, 2 white porch columns & front door
                             draw_box_3d(mut fb_raw, mut zbuf, mut state, ox, oy + 0.16, oz + bd * 0.5 + 0.65, 1.85, 0.16, 0.65, 1.0, 0.0, pack_rgba(218, 206, 188), pack_rgba(196, 182, 162), fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag, 1, false)
                             draw_box_3d(mut fb_raw, mut zbuf, mut state, ox, oy + 2.55, oz + bd * 0.5 + 0.65, 1.95, 0.12, 0.68, 1.0, 0.0, scale_rgba(c2, 1.04), scale_rgba(c2, 0.86), fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag, 1, false)
@@ -952,7 +986,46 @@ pub fn render_frame(
         ci += 1
     }
 
-    // === PASS 6: GLOSSY 3D BLOOD SPHERES, CHURNING FOAM, INTESTINE TUBES, GIBS, DEBRIS & ACCRETION ===
+    // === PASS 5.5: 768 DETACHED 3D TUMBLING CHUNKS (Severed Limbs, Heads, Tires, Car Doors, Roofs & Masonry Slabs!) ===
+    let chi: u64 = 0
+    while chi < MAX_CHUNKS {
+        let b: u64 = chi * CHUNK_STRIDE
+        let m: u32 = std.f32.to_bits(chunks[b + CHF_META])
+        let ck: u32 = meta_kind(m)
+        if ck != CHK_DEAD {
+            let cx_c: f32 = chunks[b + CHF_X]
+            let cy_c: f32 = chunks[b + CHF_Y]
+            let cz_c: f32 = chunks[b + CHF_Z]
+            if cx_c >= vis_x0 - 8.0 && cx_c <= vis_x1 + 8.0 && cz_c >= vis_z0 - 8.0 && cz_c <= vis_z1 + 8.0 {
+                let d_ch: f32 = sqrt_f32((hx - cx_c) * (hx - cx_c) + (hz - cz_c) * (hz - cz_c))
+                let spag_c: f32 = clamp_f32(1.0 - d_ch / max_f32(1.5, hr * 2.2), 0.0, 0.85)
+                draw_chunk_3d(
+                    mut fb_raw, mut zbuf, mut state,
+                    ck, cx_c, cy_c, cz_c,
+                    chunks[b + CHF_ROT], chunks[b + CHF_PITCH],
+                    chunks[b + CHF_SX], chunks[b + CHF_SY], chunks[b + CHF_SZ],
+                    std.f32.to_bits(chunks[b + CHF_COL1]), std.f32.to_bits(chunks[b + CHF_COL2]),
+                    fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag_c,
+                )
+            }
+        }
+        chi += 1
+    }
+
+    // === PASS 6: REAL SCREEN-SPACE METABALL FLUID SIMULATION RENDERER + DEBRIS & ACCRETION ===
+    // Use `fb` temporarily as our 960x540 fluid density accumulation field (bits 0..15 = fluid density, 0..65535)!
+    let f_clr: u64 = 0
+    while f_clr < FB_PIXELS {
+        fb[f_clr] = 0
+        f_clr += 1
+    }
+    let f_min_x: i32 = FB_W.to_i32() - 1
+    let f_max_x: i32 = 0
+    let f_min_y: i32 = FB_H.to_i32() - 1
+    let f_max_y: i32 = 0
+    let w_i6: i32 = FB_W.to_i32()
+    let h_i6: i32 = FB_H.to_i32()
+
     let active: u64 = state[ST_ACTIVE_PTS].to_u64()
     let di: u64 = 0
     while di < active {
@@ -962,48 +1035,187 @@ pub fn render_frame(
             let wx: f32 = p_pos[P_OFF_X + di]
             let wz: f32 = p_pos[P_OFF_Z + di]
             if wx >= vis_x0 && wx <= vis_x1 && wz >= vis_z0 && wz <= vis_z1 {
-                let (cx, cy, cz) = to_cam_space(wx, p_pos[P_OFF_Y + di], wz, cam_x, cam_y, cam_z)
+                let wy_p: f32 = p_pos[P_OFF_Y + di]
+                let (cx, cy, cz) = to_cam_space(wx, wy_p, wz, cam_x, cam_y, cam_z)
                 if cz > 0.65 {
                     let iz: f32 = CAM_FOCAL / cz
-                    let sx: i32 = (FB_W.to_f32() * 0.5 + cx * iz).to_i32()
-                    let sy: i32 = (FB_H.to_f32() * 0.5 - cy * iz).to_i32()
-                    if sx >= 0 && sx < FB_W.to_i32() && sy >= 0 && sy < FB_H.to_i32() {
+                    let sxf: f32 = FB_W.to_f32() * 0.5 + cx * iz
+                    let syf: f32 = FB_H.to_f32() * 0.5 - cy * iz
+                    let sx: i32 = sxf.to_i32()
+                    let sy: i32 = syf.to_i32()
+                    if sx >= -16 && sx < (w_i6 + 16) && sy >= -16 && sy < (h_i6 + 16) {
                         let col: u32 = p_col[di]
                         if mk == PK_ACCRETION {
-                            let pidx: u64 = sy.to_u64() * FB_W + sx.to_u64()
-                            if cz < zbuf[pidx] + 4.5 { fb_raw[pidx] = add_glow_rgba(fb_raw[pidx], col, 0.72) }
-                        } else if mk == PK_BLOOD_BURST || mk == PK_BLOOD_STREAM || mk == PK_FOAM || mk == PK_INTESTINE {
-                            let wy_p: f32 = p_pos[P_OFF_Y + di]
-                            let trail_dt: f32 = if mk == PK_INTESTINE { 0.11 } else if mk == PK_FOAM { 0.075 } else { 0.088 }
-                            let tx_w: f32 = wx - p_vel[P_OFF_X + di] * trail_dt
-                            let ty_w: f32 = max_f32(0.05, wy_p - p_vel[P_OFF_Y + di] * trail_dt)
-                            let tz_w: f32 = wz - p_vel[P_OFF_Z + di] * trail_dt
-                            let (tcx, tcy, tcz) = to_cam_space(tx_w, ty_w, tz_w, cam_x, cam_y, cam_z)
-                            let tiz: f32 = if tcz > 0.65 { CAM_FOCAL / tcz } else { iz }
-                            let sx1: f32 = FB_W.to_f32() * 0.5 + tcx * tiz
-                            let sy1: f32 = FB_H.to_f32() * 0.5 - tcy * tiz
-                            let r_head: f32 = if mk == PK_INTESTINE {
-                                clamp_f32(0.20 * iz + 1.1 + sin_f32(di.to_f32() * 0.9) * 0.65, 2.0, 5.8)
-                            } else if mk == PK_FOAM {
-                                clamp_f32(0.16 * iz + 0.7, 1.4, 4.4)
-                            } else {
-                                clamp_f32(0.18 * iz + 0.9, 1.8, 5.2)
+                            if sx >= 0 && sx < w_i6 && sy >= 0 && sy < h_i6 {
+                                let pidx: u64 = sy.to_u64() * FB_W + sx.to_u64()
+                                if cz < zbuf[pidx] + 4.5 { fb_raw[pidx] = add_glow_rgba(fb_raw[pidx], col, 0.72) }
                             }
-                            let r_tail: f32 = r_head * (if mk == PK_INTESTINE { 0.85 } else { 0.42 })
-                            splat_fluid_ribbon(mut fb_raw, mut zbuf, sx.to_f32(), sy.to_f32(), sx1, sy1, cz, r_head, r_tail, col, mk == PK_FOAM)
+                        } else if mk == PK_BLOOD_BURST || mk == PK_BLOOD_STREAM || mk == PK_FOAM || mk == PK_INTESTINE {
+                            // Velocity-stretched smooth cubic metaball splat (2 overlapping stamps along flow velocity!)
+                            // so jets fuse into silky, continuous, glossy bright-red liquid streams & splashes!
+                            let r_sc: f32 = clamp_f32(meta_owner(m).to_f32() * 0.01, 0.55, 1.55)
+                            let life_f: f32 = clamp_f32(meta_life(m).to_f32() / 32.0, 0.45, 1.0)
+                            let rad_f: f32 = clamp_f32((0.30 * iz + 2.6) * r_sc * life_f, 2.5, 13.0)
+                            let ri: i32 = rad_f.to_i32() + 1
+                            let inv_r2: f32 = 1.0 / (rad_f * rad_f)
+
+                            let twx: f32 = wx - p_vel[P_OFF_X + di] * 0.032
+                            let twy: f32 = max_f32(0.05, wy_p - p_vel[P_OFF_Y + di] * 0.032)
+                            let twz: f32 = wz - p_vel[P_OFF_Z + di] * 0.032
+                            let (tcx, tcy, tcz) = to_cam_space(twx, twy, twz, cam_x, cam_y, cam_z)
+                            let tiz: f32 = if tcz > 0.65 { CAM_FOCAL / tcz } else { iz }
+                            let tsxf: f32 = FB_W.to_f32() * 0.5 + tcx * tiz
+                            let tsyf: f32 = FB_H.to_f32() * 0.5 - tcy * tiz
+                            // Clamp stretch distance so particles don't smear across screen
+                            let sdx: f32 = clamp_f32(tsxf - sxf, -rad_f * 1.15, rad_f * 1.15)
+                            let sdy: f32 = clamp_f32(tsyf - syf, -rad_f * 1.15, rad_f * 1.15)
+
+                            let sub: u32 = 0
+                            while sub < 2 {
+                                let c_xf: f32 = if sub == 0 { sxf } else { sxf + sdx }
+                                let c_yf: f32 = if sub == 0 { syf } else { syf + sdy }
+                                let c_ix: i32 = c_xf.to_i32()
+                                let c_iy: i32 = c_yf.to_i32()
+                                let bx0: i32 = max_f32(1.0, (c_ix - ri).to_f32()).to_i32()
+                                let bx1: i32 = min_f32((w_i6 - 2).to_f32(), (c_ix + ri).to_f32()).to_i32()
+                                let by0: i32 = max_f32(1.0, (c_iy - ri).to_f32()).to_i32()
+                                let by1: i32 = min_f32((h_i6 - 2).to_f32(), (c_iy + ri).to_f32()).to_i32()
+                                if bx0 < f_min_x { f_min_x = bx0 }
+                                if bx1 > f_max_x { f_max_x = bx1 }
+                                if by0 < f_min_y { f_min_y = by0 }
+                                if by1 > f_max_y { f_max_y = by1 }
+                                let w_mul: f32 = if sub == 0 { 78.0 } else { 66.0 }
+                                let py: i32 = by0
+                                while py <= by1 {
+                                    let dy_f: f32 = py.to_f32() + 0.5 - c_yf
+                                    let dy2: f32 = dy_f * dy_f
+                                    let row: u64 = py.to_u64() * FB_W
+                                    let px: i32 = bx0
+                                    while px <= bx1 {
+                                        let dx_f: f32 = px.to_f32() + 0.5 - c_xf
+                                        let q: f32 = (dx_f * dx_f + dy2) * inv_r2
+                                        if q < 1.0 {
+                                            let pidx: u64 = row + px.to_u64()
+                                            if cz <= zbuf[pidx] + 0.85 {
+                                                let u: f32 = 1.0 - q
+                                                let add_d: u32 = (u * u * w_mul).to_u32()
+                                                let prev: u32 = fb[pidx]
+                                                let sum: u32 = prev + add_d
+                                                fb[pidx] = if sum > 65000 { 65000 } else { sum }
+                                            }
+                                        }
+                                        px += 1
+                                    }
+                                    py += 1
+                                }
+                                sub += 1
+                            }
                         } else if mk == PK_GIB || mk == PK_DEBRIS {
-                            let r: i32 = clamp_f32(0.22 * iz + 0.8, 1.0, 5.0).to_i32()
-                            let spin: f32 = di.to_f32() * 1.3 + elapsed * (4.0 + (di & 3).to_f32() * 1.5)
-                            splat_chunk_3d(mut fb_raw, mut zbuf, sx, sy, cz, r, spin, col)
+                            if sx >= 0 && sx < w_i6 && sy >= 0 && sy < h_i6 {
+                                let r: i32 = clamp_f32(0.22 * iz + 0.8, 1.0, 5.0).to_i32()
+                                let spin: f32 = di.to_f32() * 1.3 + elapsed * (4.0 + (di & 3).to_f32() * 1.5)
+                                splat_chunk_3d(mut fb_raw, mut zbuf, sx, sy, cz, r, spin, col)
+                            }
                         } else {
-                            let r: i32 = clamp_f32(0.20 * iz + 0.8, 1.0, 4.0).to_i32()
-                            splat_sphere_glossy(mut fb_raw, mut zbuf, sx, sy, cz, r, col, true)
+                            if sx >= 0 && sx < w_i6 && sy >= 0 && sy < h_i6 {
+                                let r: i32 = clamp_f32(0.20 * iz + 0.8, 1.0, 4.0).to_i32()
+                                splat_sphere_glossy(mut fb_raw, mut zbuf, sx, sy, cz, r, col, true)
+                            }
                         }
                     }
                 }
             }
         }
         di += 1
+    }
+
+    // === PASS 6.5: SCREEN-SPACE FLUID SURFACE RECONSTRUCTION (Overly Bright Glossy Cherry-Red Liquid Sim!) ===
+    // Computes smooth 3D liquid surface normals from density gradients, Beer-Lambert optical absorption,
+    // background refraction, Fresnel sky reflection, subsurface bright-red glow & razor-sharp white sun speculars!
+    if f_min_x < f_max_x && f_min_y < f_max_y {
+        // Iso-surface threshold ABOVE a single lone particle's max self-overlap (78+66=144) so isolated red balls can NEVER render!
+        // Only overlapping, cohesive, flowing fluid streams & liquid sheets surface-reconstruct!
+        let f_thr: f32 = 154.0
+        let cherry_edge: u32 = pack_rgba(255, 20, 32)
+        let cherry_core: u32 = pack_rgba(232, 6, 18)
+        let ruby_deep: u32 = pack_rgba(164, 2, 12)
+        let sky_refl: u32 = pack_rgba(218, 244, 255)
+        let spec_white: u32 = pack_rgba(255, 252, 254)
+        let py: i32 = max_f32(2.0, f_min_y.to_f32()).to_i32()
+        let py_end: i32 = min_f32((h_i6 - 3).to_f32(), f_max_y.to_f32()).to_i32()
+        let px_start: i32 = max_f32(2.0, f_min_x.to_f32()).to_i32()
+        let px_end: i32 = min_f32((w_i6 - 3).to_f32(), f_max_x.to_f32()).to_i32()
+        while py <= py_end {
+            let row: u64 = py.to_u64() * FB_W
+            let px: i32 = px_start
+            while px <= px_end {
+                let idx: u64 = row + px.to_u64()
+                let dc: f32 = fb[idx].to_f32()
+                if dc > f_thr {
+                    // Wide silky-smooth central-difference liquid surface normal (zero bumpy noise!)
+                    let dl: f32 = fb[idx - 1].to_f32() + fb[idx - 2].to_f32() * 0.65
+                    let dr: f32 = fb[idx + 1].to_f32() + fb[idx + 2].to_f32() * 0.65
+                    let du: f32 = fb[idx - FB_W].to_f32() + fb[idx - FB_W * 2].to_f32() * 0.65
+                    let dd: f32 = fb[idx + FB_W].to_f32() + fb[idx + FB_W * 2].to_f32() * 0.65
+                    let gx: f32 = (dl - dr) * 0.0048
+                    let gy: f32 = (du - dd) * 0.0048
+                    let g2: f32 = gx * gx + gy * gy
+                    let nz: f32 = sqrt_f32(max_f32(0.10, 1.0 - min_f32(0.88, g2)))
+                    let inv_n: f32 = 1.0 / sqrt_f32(g2 + nz * nz)
+                    let nx: f32 = gx * inv_n
+                    let ny: f32 = gy * inv_n
+                    let nnz: f32 = nz * inv_n
+
+                    // Refracted background sample (bends the pastel town cleanly through the wet liquid!)
+                    let rx_s: i32 = clamp_f32(px.to_f32() - nx * 6.5, 0.0, (w_i6 - 1).to_f32()).to_i32()
+                    let ry_s: i32 = clamp_f32(py.to_f32() - ny * 6.5, 0.0, (h_i6 - 1).to_f32()).to_i32()
+                    let bg_refr: u32 = fb_raw[ry_s.to_u64() * FB_W + rx_s.to_u64()]
+
+                    // Beer-Lambert overly-bright glossy cherry-red absorption (hyper-saturated vivid red liquid!)
+                    let cov: f32 = smoothstep_f32(f_thr, f_thr + 26.0, dc)
+                    let thick: f32 = clamp_f32((dc - f_thr) / 340.0, 0.0, 1.0)
+                    let liq_col: u32 = if thick < 0.50 {
+                        lerp_rgba(cherry_edge, cherry_core, thick / 0.50)
+                    } else {
+                        lerp_rgba(cherry_core, ruby_deep, (thick - 0.50) / 0.50)
+                    }
+                    let ndl: f32 = clamp_f32(nx * -0.45 + ny * -0.62 + nnz * 0.64, 0.0, 1.0)
+                    liq_col = scale_rgba(liq_col, 0.78 + ndl * 0.42)
+                    // Translucent backlit glowing cherry-red edge!
+                    let sss: f32 = (1.0 - thick * 0.65) * clamp_f32(nx * 0.35 + ny * 0.45 + 0.35, 0.0, 1.0) * 0.36
+                    if sss > 0.04 {
+                        liq_col = add_glow_rgba(liq_col, pack_rgba(255, 24, 38), sss)
+                    }
+
+                    let opacity: f32 = cov * (0.68 + thick * 0.30)
+                    let out_c: u32 = lerp_rgba(bg_refr, liq_col, opacity)
+
+                    // Subtle crisp Fresnel sky reflection ONLY on sharp grazing liquid edges (never milky!)
+                    let fres_base: f32 = 1.0 - nnz
+                    let fres: f32 = fres_base * fres_base * fres_base
+                    if fres > 0.14 {
+                        out_c = lerp_rgba(out_c, sky_refl, clamp_f32((fres - 0.14) * 0.55, 0.0, 0.34) * cov)
+                    }
+
+                    // Razor-sharp wet liquid sun specular glint (pure white pinpoint wet shine!)
+                    let ndh: f32 = max_f32(0.0, nx * -0.42 + ny * -0.48 + nnz * 0.77)
+                    let s2: f32 = ndh * ndh
+                    let s4: f32 = s2 * s2
+                    let s16: f32 = s4 * s4 * s4 * s4
+                    let spec_tight: f32 = s16 * s16
+                    if spec_tight > 0.08 {
+                        out_c = lerp_rgba(out_c, spec_white, clamp_f32(spec_tight * 1.45, 0.0, 0.96) * cov)
+                    }
+                    fb_raw[idx] = out_c
+                } else if dc > 28.0 {
+                    // Subtle soft drop shadow just outside elevated liquid edge
+                    let sh_a: f32 = ((dc - 28.0) / 48.0) * 0.16
+                    fb_raw[idx] = scale_rgba(fb_raw[idx], 1.0 - sh_a)
+                }
+                px += 1
+            }
+            py += 1
+        }
     }
 
     // === PASS 7: DONUT COUNTY DEPTH-EDGE TOON SILHOUETTES ===
@@ -1077,12 +1289,12 @@ pub fn render_frame(
                                 wave_glow = wt * gulp * 0.42 * falloff
                             }
                         }
-                        let swirl_a: f32 = (0.24 + chaos * 0.24 + gulp * 0.14) * falloff
+                        let swirl_a: f32 = (0.18 + chaos * 0.18 + gulp * 0.10) * falloff
                         let ca: f32 = cos_f32(swirl_a); let sa: f32 = sin_f32(swirl_a)
                         let rx_d: f32 = dx * ca - dy * sa; let ry_d: f32 = dx * sa + dy * ca
-                        let scale_g: f32 = max_f32(0.08, (d - defl - wave_add) / d)
-                        let scale_r: f32 = max_f32(0.08, (d - (defl + wave_add) * 1.12) / d)
-                        let scale_b: f32 = max_f32(0.08, (d - (defl + wave_add) * 0.88) / d)
+                        let scale_g: f32 = max_f32(0.14, (d - defl - wave_add) / d)
+                        let scale_r: f32 = max_f32(0.14, (d - (defl + wave_add) * 1.04) / d)
+                        let scale_b: f32 = max_f32(0.14, (d - (defl + wave_add) * 0.96) / d)
                         let sx_g: i32 = clamp_f32(hsx + rx_d * scale_g, 0.0, (FB_W - 1).to_f32()).to_i32()
                         let sy_g: i32 = clamp_f32(hsy + ry_d * scale_g, 0.0, (FB_H - 1).to_f32()).to_i32()
                         let sx_r: i32 = clamp_f32(hsx + rx_d * scale_r, 0.0, (FB_W - 1).to_f32()).to_i32()
@@ -1100,8 +1312,8 @@ pub fn render_frame(
         y += 1
     }
 
-    // === PASS 9: AUTHENTIC PS1 POST-PROCESSING FILTER (Bayer Dither + RGB555 + Scanlines + Vignette) ===
-    apply_ps1_filter(mut fb)
+    // === PASS 9: CRISP STORYBOOK CINEMATIC GRADE + TIMELINE DESTRUCTION PULSE ===
+    apply_cinematic_grade(mut fb, state[ST_IMPACT_FLASH_VAL], state[ST_TIME_SCALE])
 
     draw_hud(mut fb, state, hsx, hsy, r_h)
 }

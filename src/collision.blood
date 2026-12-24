@@ -1,0 +1,429 @@
+namespace blood_horizon
+
+/// Half-extents (hx, hz) for a vehicle given its kind and axis (0 = X-axis, 1 = Z-axis).
+pub fn veh_half_extents(kind: u32, axis: u32) -> (f32, f32) {
+    let half_len: f32 = if kind == VK_BUS {
+        4.45
+    } else if kind == VK_VAN {
+        2.70
+    } else {
+        2.35
+    }
+    let half_wid: f32 = if kind == VK_BUS {
+        1.52
+    } else if kind == VK_VAN {
+        1.25
+    } else {
+        1.16
+    }
+    if axis == 0 {
+        (half_len, half_wid)
+    } else {
+        (half_wid, half_len)
+    }
+}
+
+/// Push a circle (px, pz, rad) cleanly outside an axis-aligned box centered at (bx, bz) with half-extents (hx, hz).
+/// Returns (nx_pos, nz_pos, norm_x, norm_z, hit).
+pub fn push_out_aabb(
+    px: f32,
+    pz: f32,
+    rad: f32,
+    bx: f32,
+    bz: f32,
+    hx: f32,
+    hz: f32,
+) -> (f32, f32, f32, f32, bool) {
+    let dx_c: f32 = px - bx
+    let dz_c: f32 = pz - bz
+    if abs_f32(dx_c) >= hx + rad || abs_f32(dz_c) >= hz + rad {
+        return (px, pz, 0.0, 0.0, false)
+    }
+    let cx: f32 = clamp_f32(px, bx - hx, bx + hx)
+    let cz: f32 = clamp_f32(pz, bz - hz, bz + hz)
+    let dx: f32 = px - cx
+    let dz: f32 = pz - cz
+    let d2: f32 = dx * dx + dz * dz
+    if d2 >= rad * rad {
+        return (px, pz, 0.0, 0.0, false)
+    }
+    if d2 > 0.00001 {
+        let d: f32 = sqrt_f32(d2)
+        let nx: f32 = dx / d
+        let nz: f32 = dz / d
+        let pen: f32 = rad - d
+        return (px + nx * pen, pz + nz * pen, nx, nz, true)
+    }
+    // Center is strictly inside the box: push out along the shallowest axis
+    let pen_x: f32 = (hx + rad) - abs_f32(dx_c)
+    let pen_z: f32 = (hz + rad) - abs_f32(dz_c)
+    if pen_x < pen_z {
+        let sx: f32 = if dx_c >= 0.0 { 1.0 } else { -1.0 }
+        (bx + sx * (hx + rad), pz, sx, 0.0, true)
+    } else {
+        let sz: f32 = if dz_c >= 0.0 { 1.0 } else { -1.0 }
+        (px, bz + sz * (hz + rad), 0.0, sz, true)
+    }
+}
+
+/// Push a circle (px, pz, rad) cleanly outside another circle (ox, oz, orad).
+pub fn push_out_circle(
+    px: f32,
+    pz: f32,
+    rad: f32,
+    ox: f32,
+    oz: f32,
+    orad: f32,
+) -> (f32, f32, f32, f32, bool) {
+    let sum_r: f32 = rad + orad
+    let dx: f32 = px - ox
+    let dz: f32 = pz - oz
+    if abs_f32(dx) >= sum_r || abs_f32(dz) >= sum_r {
+        return (px, pz, 0.0, 0.0, false)
+    }
+    let d2: f32 = dx * dx + dz * dz
+    if d2 >= sum_r * sum_r {
+        return (px, pz, 0.0, 0.0, false)
+    }
+    if d2 > 0.00001 {
+        let d: f32 = sqrt_f32(d2)
+        let nx: f32 = dx / d
+        let nz: f32 = dz / d
+        let pen: f32 = sum_r - d
+        return (px + nx * pen, pz + nz * pen, nx, nz, true)
+    }
+    (ox + sum_r, oz, 1.0, 0.0, true)
+}
+
+/// Solid obstacle collision + smooth tangential wall sliding for the black hole!
+/// Unless `obj_rad < hr * 0.94` (edible), the black hole CANNOT clip into buildings, vehicles, or solid props.
+pub fn resolve_hole_obstacles(
+    hx_in: f32,
+    hz_in: f32,
+    hvx_in: f32,
+    hvz_in: f32,
+    hr: f32,
+    bldgs: [f32],
+    bl_cnt: u64,
+    vehs: [f32],
+    vh_cnt: u64,
+    props: [f32],
+    pr_cnt: u64,
+) -> (f32, f32, f32, f32, bool) {
+    let hx: f32 = hx_in
+    let hz: f32 = hz_in
+    let hvx: f32 = hvx_in
+    let hvz: f32 = hvz_in
+    let bumped: bool = false
+    let edible_cut: f32 = hr * 0.94
+    let hole_r: f32 = hr * 0.86
+
+    // 1) Intact buildings too large to swallow
+    let bi: u64 = 0
+    while bi < bl_cnt {
+        let b: u64 = bi * BLDG_STRIDE
+        let st: u32 = bldgs[b + BF_STATE].to_u32()
+        if st == ES_INTACT {
+            let kind: u32 = bldgs[b + BF_KIND].to_u32()
+            let brad: f32 = bldgs[b + BF_RADIUS]
+            if kind <= BK_SKYSCRAPER && brad >= edible_cut {
+                let ox: f32 = bldgs[b + BF_X]
+                let oz: f32 = bldgs[b + BF_Z]
+                let hw: f32 = bldgs[b + BF_W] * 0.5 + 0.15
+                let hd: f32 = bldgs[b + BF_D] * 0.5 + 0.15
+                let (nxp, nzp, nx, nz, hit) = push_out_aabb(hx, hz, hole_r, ox, oz, hw, hd)
+                if hit {
+                    hx = nxp
+                    hz = nzp
+                    let vn: f32 = hvx * nx + hvz * nz
+                    if vn < 0.0 {
+                        hvx -= nx * vn
+                        hvz -= nz * vn
+                        if vn < -2.2 { bumped = true }
+                    }
+                }
+            }
+        }
+        bi += 1
+    }
+
+    // 2) Intact / fleeing vehicles too large to swallow
+    let vi: u64 = 0
+    while vi < vh_cnt {
+        let b: u64 = vi * VEH_STRIDE
+        let st: u32 = vehs[b + VF_STATE].to_u32()
+        if st == ES_INTACT || st == ES_FLEEING {
+            let vrad: f32 = vehs[b + VF_RADIUS]
+            if vrad >= edible_cut {
+                let ox: f32 = vehs[b + VF_X]
+                let oz: f32 = vehs[b + VF_Z]
+                let kind: u32 = vehs[b + VF_KIND].to_u32()
+                let axis: u32 = vehs[b + VF_AXIS].to_u32()
+                let (vhx, vhz) = veh_half_extents(kind, axis)
+                let (nxp, nzp, nx, nz, hit) = push_out_aabb(hx, hz, hole_r * 0.92, ox, oz, vhx, vhz)
+                if hit {
+                    hx = nxp
+                    hz = nzp
+                    let vn: f32 = hvx * nx + hvz * nz
+                    if vn < 0.0 {
+                        hvx -= nx * vn
+                        hvz -= nz * vn
+                        if vn < -2.2 { bumped = true }
+                    }
+                }
+            }
+        }
+        vi += 1
+    }
+
+    // 3) Intact solid props too large to swallow (fountain, trees, carts, cafe tables, bus stops)
+    let pi: u64 = 0
+    while pi < pr_cnt {
+        let b: u64 = pi * PROP_STRIDE
+        let st: u32 = props[b + PF_STATE].to_u32()
+        if st == ES_INTACT {
+            let prad: f32 = props[b + PF_RADIUS]
+            if prad >= edible_cut {
+                let ox: f32 = props[b + PF_X]
+                let oz: f32 = props[b + PF_Z]
+                let (nxp, nzp, nx, nz, hit) = push_out_circle(hx, hz, hole_r * 0.88, ox, oz, prad * 0.85)
+                if hit {
+                    hx = nxp
+                    hz = nzp
+                    let vn: f32 = hvx * nx + hvz * nz
+                    if vn < 0.0 {
+                        hvx -= nx * vn
+                        hvz -= nz * vn
+                        if vn < -2.2 { bumped = true }
+                    }
+                }
+            }
+        }
+        pi += 1
+    }
+
+    (hx, hz, hvx, hvz, bumped)
+}
+
+/// Proactive AI steering around buildings, oncoming vehicles, and solid props.
+/// Returns adjusted desired steering direction (sx, sz).
+pub fn steer_crowd_around_obstacles(
+    ox: f32,
+    oz: f32,
+    want_x: f32,
+    want_z: f32,
+    hx: f32,
+    hz: f32,
+    is_flee: bool,
+    bldgs: [f32],
+    bl_cnt: u64,
+    vehs: [f32],
+    vh_cnt: u64,
+    props: [f32],
+    pr_cnt: u64,
+) -> (f32, f32) {
+    let sx: f32 = want_x
+    let sz: f32 = want_z
+    let away_hx: f32 = ox - hx
+    let away_hz: f32 = oz - hz
+
+    // 1) Avoid buildings smoothly before touching walls
+    let bi: u64 = 0
+    while bi < bl_cnt {
+        let b: u64 = bi * BLDG_STRIDE
+        if bldgs[b + BF_STATE].to_u32() == ES_INTACT {
+            let kind: u32 = bldgs[b + BF_KIND].to_u32()
+            if kind <= BK_SKYSCRAPER {
+                let bx: f32 = bldgs[b + BF_X]
+                let bz: f32 = bldgs[b + BF_Z]
+                let hw: f32 = bldgs[b + BF_W] * 0.5
+                let hd: f32 = bldgs[b + BF_D] * 0.5
+                if abs_f32(ox - bx) < hw + 3.2 && abs_f32(oz - bz) < hd + 3.2 {
+                    let cx: f32 = clamp_f32(ox, bx - hw, bx + hw)
+                    let cz: f32 = clamp_f32(oz, bz - hd, bz + hd)
+                    let dx: f32 = ox - cx
+                    let dz: f32 = oz - cz
+                    let d2: f32 = dx * dx + dz * dz
+                    if d2 < 9.0 {
+                        let d: f32 = sqrt_f32(d2) + 0.01
+                        let nx: f32 = dx / d
+                        let nz: f32 = dz / d
+                        let w: f32 = clamp_f32((3.0 - d) / 2.6, 0.0, 1.5)
+                        // Tangent slide around wall, picking side further from black hole when fleeing
+                        let tx: f32 = -nz
+                        let tz: f32 = nx
+                        let side_dot: f32 = if is_flee { tx * away_hx + tz * away_hz } else { tx * want_x + tz * want_z }
+                        let sgn: f32 = if side_dot >= 0.0 { 1.0 } else { -1.0 }
+                        sx += (nx * 1.45 + tx * sgn * 1.35) * w
+                        sz += (nz * 1.45 + tz * sgn * 1.35) * w
+                    }
+                }
+            }
+        }
+        bi += 1
+    }
+
+    // 2) Avoid vehicles (including forward lookahead along vehicle's travel lane!)
+    let vi: u64 = 0
+    while vi < vh_cnt {
+        let b: u64 = vi * VEH_STRIDE
+        let st: u32 = vehs[b + VF_STATE].to_u32()
+        if st == ES_INTACT || st == ES_FLEEING {
+            let vx: f32 = vehs[b + VF_X]
+            let vz: f32 = vehs[b + VF_Z]
+            if abs_f32(ox - vx) < 11.5 && abs_f32(oz - vz) < 11.5 {
+                let kind: u32 = vehs[b + VF_KIND].to_u32()
+                let axis: u32 = vehs[b + VF_AXIS].to_u32()
+                let dir: f32 = vehs[b + VF_DIR]
+                let (vhx, vhz) = veh_half_extents(kind, axis)
+                // Project ahead of moving vehicle by 4.0m so pedestrians step off the road cleanly
+                let lead_x: f32 = if axis == 0 { vx + dir * 2.2 } else { vx }
+                let lead_z: f32 = if axis == 1 { vz + dir * 2.2 } else { vz }
+                let ex: f32 = if axis == 0 { vhx + 2.4 } else { vhx + 1.3 }
+                let ez: f32 = if axis == 1 { vhz + 2.4 } else { vhz + 1.3 }
+                if abs_f32(ox - lead_x) < ex && abs_f32(oz - lead_z) < ez {
+                    // Dodge perpendicular off the vehicle's lane!
+                    if axis == 0 {
+                        let sid: f32 = if oz >= vz { 1.0 } else { -1.0 }
+                        sz += sid * 2.4
+                    } else {
+                        let sid: f32 = if ox >= vx { 1.0 } else { -1.0 }
+                        sx += sid * 2.4
+                    }
+                }
+            }
+        }
+        vi += 1
+    }
+
+    // 3) Avoid solid park & street props (fountain, trees, benches, carts, cafe tables, bus stops)
+    let pi: u64 = 0
+    while pi < pr_cnt {
+        let b: u64 = pi * PROP_STRIDE
+        if props[b + PF_STATE].to_u32() == ES_INTACT {
+            let px: f32 = props[b + PF_X]
+            let pz: f32 = props[b + PF_Z]
+            let prad: f32 = props[b + PF_RADIUS]
+            let avoid_r: f32 = prad + 1.45
+            let dx: f32 = ox - px
+            let dz: f32 = oz - pz
+            if abs_f32(dx) < avoid_r && abs_f32(dz) < avoid_r {
+                let d2: f32 = dx * dx + dz * dz
+                if d2 < avoid_r * avoid_r {
+                    let d: f32 = sqrt_f32(d2) + 0.01
+                    let nx: f32 = dx / d
+                    let nz: f32 = dz / d
+                    let w: f32 = clamp_f32((avoid_r - d) / 1.25, 0.0, 1.4)
+                    let tx: f32 = -nz
+                    let tz: f32 = nx
+                    let sgn: f32 = if (tx * want_x + tz * want_z) >= 0.0 { 1.0 } else { -1.0 }
+                    sx += (nx * 1.15 + tx * sgn * 0.95) * w
+                    sz += (nz * 1.15 + tz * sgn * 0.95) * w
+                }
+            }
+        }
+        pi += 1
+    }
+
+    let slen: f32 = sqrt_f32(sx * sx + sz * sz)
+    if slen > 0.001 {
+        (sx / slen, sz / slen)
+    } else {
+        (want_x, want_z)
+    }
+}
+
+/// Hard post-step collision resolution so humans & animals NEVER clip into buildings, vehicles, or props.
+pub fn resolve_crowd_obstacles(
+    ox_in: f32,
+    oz_in: f32,
+    agent_r: f32,
+    bldgs: [f32],
+    bl_cnt: u64,
+    vehs: [f32],
+    vh_cnt: u64,
+    props: [f32],
+    pr_cnt: u64,
+) -> (f32, f32) {
+    let x: f32 = ox_in
+    let z: f32 = oz_in
+
+    // 1) Buildings (exact AABB + agent_r)
+    let bi: u64 = 0
+    while bi < bl_cnt {
+        let b: u64 = bi * BLDG_STRIDE
+        if bldgs[b + BF_STATE].to_u32() == ES_INTACT {
+            let kind: u32 = bldgs[b + BF_KIND].to_u32()
+            if kind <= BK_SKYSCRAPER {
+                let bx: f32 = bldgs[b + BF_X]
+                let bz: f32 = bldgs[b + BF_Z]
+                let hw: f32 = bldgs[b + BF_W] * 0.5 + 0.18
+                let hd: f32 = bldgs[b + BF_D] * 0.5 + 0.18
+                let (nxp, nzp, _, _, hit) = push_out_aabb(x, z, agent_r, bx, bz, hw, hd)
+                if hit { x = nxp; z = nzp }
+            }
+        }
+        bi += 1
+    }
+
+    // 2) Vehicles (exact OABB + agent_r)
+    let vi: u64 = 0
+    while vi < vh_cnt {
+        let b: u64 = vi * VEH_STRIDE
+        let st: u32 = vehs[b + VF_STATE].to_u32()
+        if st == ES_INTACT || st == ES_FLEEING {
+            let vx: f32 = vehs[b + VF_X]
+            let vz: f32 = vehs[b + VF_Z]
+            if abs_f32(x - vx) < 6.0 && abs_f32(z - vz) < 6.0 {
+                let kind: u32 = vehs[b + VF_KIND].to_u32()
+                let axis: u32 = vehs[b + VF_AXIS].to_u32()
+                let (vhx, vhz) = veh_half_extents(kind, axis)
+                let (nxp, nzp, _, _, hit) = push_out_aabb(x, z, agent_r + 0.12, vx, vz, vhx, vhz)
+                if hit { x = nxp; z = nzp }
+            }
+        }
+        vi += 1
+    }
+
+    // 3) Solid props (circle + agent_r)
+    let pi: u64 = 0
+    while pi < pr_cnt {
+        let b: u64 = pi * PROP_STRIDE
+        if props[b + PF_STATE].to_u32() == ES_INTACT {
+            let px: f32 = props[b + PF_X]
+            let pz: f32 = props[b + PF_Z]
+            let prad: f32 = props[b + PF_RADIUS]
+            let (nxp, nzp, _, _, hit) = push_out_circle(x, z, agent_r, px, pz, prad * 0.92)
+            if hit { x = nxp; z = nzp }
+        }
+        pi += 1
+    }
+
+    (clamp_f32(x, -388.0, 388.0), clamp_f32(z, -388.0, 388.0))
+}
+
+/// Run once at world generation so ZERO initial crowd agents spawn inside a building, prop, or car!
+pub fn enforce_initial_crowd_clearance(
+    mut crowd: [f32],
+    cr_cnt: u64,
+    bldgs: [f32],
+    bl_cnt: u64,
+    vehs: [f32],
+    vh_cnt: u64,
+    props: [f32],
+    pr_cnt: u64,
+) {
+    let ci: u64 = 0
+    while ci < cr_cnt {
+        let b: u64 = ci * CROWD_STRIDE
+        let kind: u32 = crowd[b + CF_KIND].to_u32()
+        let agent_r: f32 = if kind == CK_PED { 0.52 } else { 0.40 }
+        let (cx, cz) = resolve_crowd_obstacles(
+            crowd[b + CF_X], crowd[b + CF_Z], agent_r,
+            bldgs, bl_cnt, vehs, vh_cnt, props, pr_cnt,
+        )
+        crowd[b + CF_X] = cx
+        crowd[b + CF_Z] = cz
+        ci += 1
+    }
+}

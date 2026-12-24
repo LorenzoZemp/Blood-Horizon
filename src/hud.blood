@@ -79,6 +79,54 @@ pub fn draw_rect(mut fb: [u32], x: i32, y: i32, w: i32, h: i32, col: u32) {
     }
 }
 
+/// Sleek anti-aliased rounded translucent pill badge (Donut County / Untitled Goose Game UI polish!)
+priv fn draw_rounded_pill(
+    mut fb: [u32],
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    rad: i32,
+    bg_col: u32,
+    border_col: u32,
+    alpha: f32,
+) {
+    let r: f32 = min_f32(rad.to_f32(), min_f32(w.to_f32(), h.to_f32()) * 0.5)
+    let x0: i32 = max_f32(0.0, x.to_f32()).to_i32()
+    let y0: i32 = max_f32(0.0, y.to_f32()).to_i32()
+    let x1: i32 = min_f32(FB_W.to_f32(), (x + w).to_f32()).to_i32()
+    let y1: i32 = min_f32(FB_H.to_f32(), (y + h).to_f32()).to_i32()
+    let cx0: f32 = x.to_f32() + r
+    let cx1: f32 = (x + w).to_f32() - r
+    let cy0: f32 = y.to_f32() + r
+    let cy1: f32 = (y + h).to_f32() - r
+
+    let py: i32 = y0
+    while py < y1 {
+        let fy: f32 = py.to_f32() + 0.5
+        let qy: f32 = clamp_f32(fy, cy0, cy1)
+        let dy: f32 = fy - qy
+        let row_off: u64 = py.to_u64() * FB_W
+        let px: i32 = x0
+        while px < x1 {
+            let fx: f32 = px.to_f32() + 0.5
+            let qx: f32 = clamp_f32(fx, cx0, cx1)
+            let dx: f32 = fx - qx
+            let dist: f32 = sqrt_f32(dx * dx + dy * dy) - r
+            if dist <= 0.75 {
+                let idx: u64 = row_off + px.to_u64()
+                let cov: f32 = clamp_f32(0.75 - dist, 0.0, 1.0)
+                let col: u32 = if dist > -1.6 && border_col != 0 { border_col } else { bg_col }
+                let a: f32 = if dist > -1.6 && border_col != 0 { min_f32(1.0, alpha + 0.22) * cov } else { alpha * cov }
+                fb[idx] = lerp_rgba(fb[idx], col, a)
+            }
+            px += 1
+        }
+        py += 1
+    }
+}
+
+/// Smooth continuous anti-aliased orbital arc (zero blocky dotted segments!)
 priv fn draw_orbital_arc(
     mut fb: [u32],
     cx: f32,
@@ -86,30 +134,40 @@ priv fn draw_orbital_arc(
     r: f32,
     a0: f32,
     a1: f32,
-    thick: i32,
+    thick: f32,
     col: u32,
     alpha: f32,
 ) {
-    let segs: u32 = 44
+    let segs: u32 = 160
     let w_i: i32 = FB_W.to_i32()
     let h_i: i32 = FB_H.to_i32()
+    let half_t: f32 = thick * 0.5
+    let ri: i32 = (half_t + 1.0).to_i32()
     let i: u32 = 0
     while i <= segs {
         let t: f32 = i.to_f32() / segs.to_f32()
         let a: f32 = a0 + (a1 - a0) * t
-        let px: i32 = (cx + cos_f32(a) * r).to_i32()
-        let py: i32 = (cy + sin_f32(a) * r * 0.86).to_i32()
-        let dy: i32 = 0
-        while dy < thick {
-            let yy: i32 = py + dy - thick / 2
+        let fx: f32 = cx + cos_f32(a) * r
+        let fy: f32 = cy + sin_f32(a) * r * 0.86
+        let ix: i32 = fx.to_i32()
+        let iy: i32 = fy.to_i32()
+        let dy: i32 = -ri
+        while dy <= ri {
+            let yy: i32 = iy + dy
             if yy >= 0 && yy < h_i {
                 let row: u64 = yy.to_u64() * FB_W
-                let dx: i32 = 0
-                while dx < thick {
-                    let xx: i32 = px + dx - thick / 2
+                let dx: i32 = -ri
+                while dx <= ri {
+                    let xx: i32 = ix + dx
                     if xx >= 0 && xx < w_i {
-                        let idx: u64 = row + xx.to_u64()
-                        fb[idx] = lerp_rgba(fb[idx], col, alpha)
+                        let ddx: f32 = xx.to_f32() + 0.5 - fx
+                        let ddy: f32 = yy.to_f32() + 0.5 - fy
+                        let dd: f32 = sqrt_f32(ddx * ddx + ddy * ddy)
+                        if dd <= half_t + 0.5 {
+                            let cov: f32 = clamp_f32(half_t + 0.5 - dd, 0.0, 1.0)
+                            let idx: u64 = row + xx.to_u64()
+                            fb[idx] = lerp_rgba(fb[idx], col, alpha * cov * 0.35)
+                        }
                     }
                     dx += 1
                 }
@@ -144,11 +202,24 @@ pub fn draw_text(mut fb: [u32], s: str, x: i32, y: i32, scale: i32, col: u32, sh
     for i in 0..n {
         let g: u32 = ascii_to_glyph(s.byte(i))
         if g < 43 {
-            if shadow != 0 { draw_glyph(mut fb, g, cx + scale, y + scale, scale, shadow) }
+            if shadow != 0 {
+                let off: i32 = max_f32(1.0, (scale / 2).to_f32()).to_i32()
+                draw_glyph(mut fb, g, cx + off, y + off, scale, shadow)
+            }
             draw_glyph(mut fb, g, cx, y, scale, col)
         }
         cx += adv
     }
+}
+
+priv fn draw_text_outlined(mut fb: [u32], s: str, x: i32, y: i32, scale: i32, col: u32, outline: u32) {
+    let o: i32 = max_f32(1.0, (scale / 2).to_f32()).to_i32()
+    draw_text(mut fb, s, x - o, y, scale, outline, 0)
+    draw_text(mut fb, s, x + o, y, scale, outline, 0)
+    draw_text(mut fb, s, x, y - o, scale, outline, 0)
+    draw_text(mut fb, s, x, y + o, scale, outline, 0)
+    draw_text(mut fb, s, x + o, y + o + 1, scale, outline, 0)
+    draw_text(mut fb, s, x, y, scale, col, 0)
 }
 
 pub fn draw_text_centered(mut fb: [u32], s: str, cy: i32, scale: i32, col: u32, shadow: u32) {
@@ -170,7 +241,10 @@ pub fn draw_u32(mut fb: [u32], val: u32, x: i32, y: i32, scale: i32, col: u32, s
     let i: i32 = len - 1
     while i >= 0 {
         let g: u32 = 26 + digits[i.to_u64()]
-        if shadow != 0 { draw_glyph(mut fb, g, cx + scale, y + scale, scale, shadow) }
+        if shadow != 0 {
+            let off: i32 = max_f32(1.0, (scale / 2).to_f32()).to_i32()
+            draw_glyph(mut fb, g, cx + off, y + off, scale, shadow)
+        }
         draw_glyph(mut fb, g, cx, y, scale, col)
         cx += 6 * scale
         i -= 1
@@ -181,140 +255,141 @@ pub fn draw_u32(mut fb: [u32], val: u32, x: i32, y: i32, scale: i32, col: u32, s
 pub fn draw_time(mut fb: [u32], secs: f32, x: i32, y: i32, scale: i32, col: u32, shadow: u32) {
     let total: u32 = max_f32(0.0, secs).to_u32()
     let cx: i32 = draw_u32(mut fb, total / 60, x, y, scale, col, shadow, 2)
-    draw_glyph(mut fb, 37, cx + scale, y + scale, scale, shadow)
     draw_glyph(mut fb, 37, cx, y, scale, col)
     let _ = draw_u32(mut fb, total % 60, cx + 6 * scale, y, scale, col, shadow, 2)
 }
 
-/// Pure Diegetic UI: Clean bold floating Title, Orbital Event-Horizon Ring + Ultra-Juicy Multiplier HUD,
+/// Polished Indie-Game UI: Rounded Translucent Pill Badges, Crisp Outlined Title, Sleek Orbital Ring,
 /// and Unobstructed Flanking Telemetry during the End-Screen Regurgitation Finale!
 pub fn draw_hud(mut fb: [u32], state: [f32], hsx: f32, hsy: f32, r_h: f32) {
     let phase: u32 = state[ST_PHASE].to_u32()
     let t: f32 = state[ST_ELAPSED]
     let white: u32 = pack_rgba(255, 252, 245)
-    let cream: u32 = pack_rgba(255, 238, 196)
-    let blood: u32 = pack_rgba(255, 38, 56)
-    let dark_blood: u32 = pack_rgba(92, 6, 18)
-    let gold: u32 = pack_rgba(255, 214, 58)
-    let orange: u32 = pack_rgba(255, 118, 32)
-    let cyan: u32 = pack_rgba(128, 238, 255)
-    let shadow: u32 = pack_rgba(10, 4, 12)
+    let cream: u32 = pack_rgba(255, 240, 206)
+    let blood: u32 = pack_rgba(248, 42, 58)
+    let dark_blood: u32 = pack_rgba(74, 8, 20)
+    let gold: u32 = pack_rgba(255, 214, 72)
+    let orange: u32 = pack_rgba(255, 128, 42)
+    let cyan: u32 = pack_rgba(128, 236, 255)
+    let shadow: u32 = pack_rgba(18, 12, 22)
+    let pill_bg: u32 = pack_rgba(22, 16, 28)
+    let pill_rim: u32 = pack_rgba(255, 242, 220)
 
     if phase == PHASE_TITLE {
-        // Bold, clean, unboxed floating title directly over the sunlit living 3D park!
-        draw_text_centered(mut fb, "BLOOD HORIZON", 68, 7, shadow, 0)
-        draw_text_centered(mut fb, "BLOOD HORIZON", 64, 7, blood, dark_blood)
-        draw_text_centered(mut fb, "DEVOUR THE CITY. SWALLOW THE PLANET.", 128, 2, cream, shadow)
+        // Sleek floating title banner with thick crisp outline & translucent subtitle pill
+        let title_w: i32 = 13 * 6 * 7 - 7
+        let title_x: i32 = (FB_W.to_i32() - title_w) / 2
+        draw_rounded_pill(mut fb, title_x - 28, 46, title_w + 56, 108, 22, pill_bg, blood, 0.72)
+        draw_text_outlined(mut fb, "BLOOD HORIZON", title_x, 62, 7, blood, shadow)
+        draw_text_centered(mut fb, "DEVOUR THE CITY. SWALLOW THE PLANET.", 126, 2, cream, shadow)
+
+        // Clean bottom control prompt pill
+        draw_rounded_pill(mut fb, 252, 444, 456, 70, 18, pill_bg, pill_rim, 0.74)
         draw_text_centered(mut fb, "WASD / ARROWS / DRAG TO MOVE", 458, 2, white, shadow)
-        if ((t * 3.0).to_u32() & 1) == 0 {
-            draw_text_centered(mut fb, "CLICK OR PRESS ANY KEY TO START", 488, 2, gold, shadow)
-        }
+        let pulse_col: u32 = if ((t * 2.5).to_u32() & 1) == 0 { gold } else { cream }
+        draw_text_centered(mut fb, "CLICK OR PRESS ANY KEY TO PLAY", 486, 2, pulse_col, shadow)
         return
     }
 
     if phase == PHASE_SPEW {
         let spew_t: f32 = state[ST_SPEW_T]
-        draw_text_centered(mut fb, "PLANET DEVOURED!", 12, 3, blood, shadow)
+        draw_rounded_pill(mut fb, 300, 6, 360, 36, 14, pill_bg, blood, 0.78)
+        draw_text_centered(mut fb, "PLANET DEVOURED!", 14, 3, blood, shadow)
         if spew_t > 1.8 {
-            // Unobstructed flanking telemetry beside the spewing black hole
-            draw_text(mut fb, "SCORE", 48, 34, 2, cream, shadow)
-            let _ = draw_u32(mut fb, state[ST_SCORE].to_u32(), 48, 58, 3, gold, shadow, 1)
-            draw_text(mut fb, "MAX COMBO", 48, 96, 1, cream, shadow)
-            draw_glyph(mut fb, 23, 48, 110, 2, blood)
-            let _ = draw_u32(mut fb, state[ST_MAX_MULT].to_u32(), 62, 110, 2, blood, shadow, 1)
+            draw_rounded_pill(mut fb, 32, 24, 196, 114, 16, pill_bg, gold, 0.78)
+            draw_text(mut fb, "SCORE", 48, 36, 2, cream, shadow)
+            let _ = draw_u32(mut fb, state[ST_SCORE].to_u32(), 48, 60, 3, gold, shadow, 1)
+            draw_text(mut fb, "MAX COMBO", 48, 98, 1, cream, shadow)
+            draw_glyph(mut fb, 23, 48, 112, 2, blood)
+            let _ = draw_u32(mut fb, state[ST_MAX_MULT].to_u32(), 62, 112, 2, blood, shadow, 1)
 
-            draw_text(mut fb, "DEVOURED", 760, 34, 2, cream, shadow)
-            let _ = draw_u32(mut fb, state[ST_EATEN].to_u32(), 760, 58, 3, cyan, shadow, 1)
-            draw_text(mut fb, "TIME", 760, 96, 1, cream, shadow)
-            draw_time(mut fb, state[ST_ELAPSED], 760, 110, 2, white, shadow)
+            draw_rounded_pill(mut fb, 732, 24, 196, 114, 16, pill_bg, cyan, 0.78)
+            draw_text(mut fb, "DEVOURED", 752, 36, 2, cream, shadow)
+            let _ = draw_u32(mut fb, state[ST_EATEN].to_u32(), 752, 60, 3, cyan, shadow, 1)
+            draw_text(mut fb, "TIME", 752, 98, 1, cream, shadow)
+            draw_time(mut fb, state[ST_ELAPSED], 752, 112, 2, white, shadow)
 
-            if ((spew_t * 3.0).to_u32() & 1) == 0 {
-                draw_text_centered(mut fb, "CLICK OR PRESS R TO DEVOUR AGAIN", 500, 2, gold, shadow)
-            }
+            draw_rounded_pill(mut fb, 270, 488, 420, 36, 14, pill_bg, gold, 0.80)
+            draw_text_centered(mut fb, "CLICK OR PRESS R TO PLAY AGAIN", 499, 2, gold, shadow)
         }
         return
     }
 
-    // === ACTIVE GAMEPLAY: ORBITAL EVENT-HORIZON DIEGETIC RING ===
+    // === ACTIVE GAMEPLAY: SLEEK ANTI-ALIASED ORBITAL RING + CLEAN TOP PILL HUD ===
     let radius: f32 = state[ST_RADIUS]
     let tier: u32 = state[ST_TIER].to_u32()
     let tier_col: u32 = match tier {
-        1 => pack_rgba(128, 255, 160),
+        1 => pack_rgba(128, 248, 162),
         2 => pack_rgba(255, 224, 96),
-        3 => pack_rgba(255, 150, 58),
-        4 => pack_rgba(255, 62, 78),
-        _ => pack_rgba(255, 32, 142),
+        3 => pack_rgba(255, 152, 62),
+        4 => pack_rgba(255, 68, 84),
+        _ => pack_rgba(255, 48, 148),
     }
-    let r_hud: f32 = clamp_f32(r_h * 1.50, 36.0, 185.0)
-    let prog: f32 = clamp_f32(radius / R_CORE_UNLOCK, 0.0, 1.0)
-    // Faint orbital progress track + bright tier-colored mass arc
-    draw_orbital_arc(mut fb, hsx, hsy, r_hud, 0.45, PI + 0.55, 3, pack_rgba(24, 12, 22), 0.52)
-    draw_orbital_arc(mut fb, hsx, hsy, r_hud, PI + 0.55, PI + 0.55 - (PI + 0.10) * prog, 4, tier_col, 0.90)
 
-    // === ULTRA-JUICY COMBO ARC & MULTIPLIER INDICATOR ===
+    // Subtle sleek anti-aliased orbital mass indicator around the black hole
+    let r_hud: f32 = clamp_f32(r_h * 1.44, 34.0, 172.0)
+    let prog: f32 = clamp_f32(radius / R_CORE_UNLOCK, 0.0, 1.0)
+    draw_orbital_arc(mut fb, hsx, hsy, r_hud, 0.55, PI + 0.45, 3.0, pill_bg, 0.48)
+    draw_orbital_arc(mut fb, hsx, hsy, r_hud, PI + 0.45, PI + 0.45 - (PI - 0.10) * prog, 3.6, tier_col, 0.88)
+
+    // Clean Top-Left HUD Pill: Size + Score (no ugly leading zeros, zero clutter!)
+    draw_rounded_pill(mut fb, 18, 16, 212, 54, 16, pill_bg, tier_col, 0.76)
+    if radius < 100.0 {
+        let m_int: u32 = radius.to_u32()
+        let m_dec: u32 = ((radius - m_int.to_f32()) * 10.0).to_u32()
+        let cx: i32 = draw_u32(mut fb, m_int, 34, 28, 3, white, shadow, 1)
+        draw_glyph(mut fb, 36, cx - 2, 28, 3, white)
+        let cx2: i32 = draw_u32(mut fb, m_dec, cx + 12, 28, 3, white, shadow, 1)
+        draw_glyph(mut fb, 12, cx2 + 2, 28, 3, tier_col)
+    } else {
+        draw_text(mut fb, "PLANET", 34, 28, 3, blood, shadow)
+    }
+    draw_text(mut fb, "SCORE", 34, 54, 1, cream, shadow)
+    let _ = draw_u32(mut fb, state[ST_SCORE].to_u32(), 74, 54, 1, gold, shadow, 1)
+
+    // Clean Top-Right Combo Pill (visible only when combo >= 2 or active timer!)
     let mult: u32 = state[ST_MULT].to_u32()
     let m_timer: f32 = state[ST_MULT_TIMER]
     let pop: f32 = state[ST_MULT_POP]
-    if m_timer > 0.0 {
-        let m_prog: f32 = clamp_f32(m_timer / 1.45, 0.0, 1.0)
-        let m_col: u32 = if m_timer < 0.45 && ((t * 18.0).to_u32() & 1) == 0 {
+    if m_timer > 0.0 && mult >= 2 {
+        let m_prog: f32 = clamp_f32(m_timer / 1.65, 0.0, 1.0)
+        let m_col: u32 = if mult >= 35 {
             blood
-        } else if mult >= 50 {
-            if ((t * 14.0).to_u32() & 1) == 0 { pack_rgba(255, 248, 212) } else { blood }
-        } else if mult >= 25 {
-            blood
-        } else if mult >= 10 {
+        } else if mult >= 15 {
             orange
-        } else if mult >= 4 {
+        } else if mult >= 5 {
             gold
         } else {
             cream
         }
-        let a_start: f32 = -0.35
-        let a_end: f32 = a_start - 2.1 * m_prog
-        let r_combo: f32 = r_hud + 8.0
-        // Double-layered thick glowing combo arc + leading spark dot
-        draw_orbital_arc(mut fb, hsx, hsy, r_combo, a_start, a_end, 9, m_col, 0.36)
-        draw_orbital_arc(mut fb, hsx, hsy, r_combo, a_start, a_end, 5, m_col, 0.96)
-        let tip_x: i32 = (hsx + cos_f32(a_end) * r_combo).to_i32()
-        let tip_y: i32 = (hsy + sin_f32(a_end) * r_combo * 0.86).to_i32()
-        draw_rect(mut fb, tip_x - 4, tip_y - 4, 8, 8, white)
-
-        // Elastic spring pop scale (2x -> 3x -> 4x) + vibration shake at high streaks
-        let m_scale: i32 = if mult >= 10 { 3 } else { 2 }
-        if pop > 0.30 && m_scale < 4 {
-            m_scale += 1
-        }
-        let shake_amp: f32 = (if mult >= 10 { clamp_f32((mult.to_f32() - 8.0) * 0.12, 1.0, 4.0) } else { 0.0 }) + pop * 3.0
-        let jx: f32 = sin_f32(t * 52.0) * shake_amp
-        let jy: f32 = cos_f32(t * 61.0) * shake_amp
-        let mx: i32 = clamp_f32(hsx + r_hud * 0.90 + jx, 42.0, 845.0).to_i32()
-        let my: i32 = clamp_f32(hsy - r_hud * 0.72 + jy, 24.0, 440.0).to_i32()
-
-        // Double drop shadow outline so multiplier pops off any background
-        draw_glyph(mut fb, 23, mx + m_scale + 1, my + m_scale + 1, m_scale, shadow)
-        draw_glyph(mut fb, 23, mx + 2, my + 2, m_scale, dark_blood)
-        draw_glyph(mut fb, 23, mx, my, m_scale, m_col)
-        let x_end: i32 = draw_u32(mut fb, mult, mx + 6 * m_scale, my, m_scale, m_col, dark_blood, 1)
-
-        // Animated dripping blood pixels falling below X## at X20+!
-        if mult >= 20 {
-            let drip_y0: i32 = my + 7 * m_scale
-            let di: i32 = 0
-            while di < 3 {
-                let d_off: i32 = ((t * (26.0 + di.to_f32() * 9.0) + di.to_f32() * 11.0).to_u32() % 24).to_i32()
-                let dx_pos: i32 = mx + di * (5 * m_scale) + 4
-                if dx_pos < x_end {
-                    draw_rect(mut fb, dx_pos, drip_y0 + d_off, 3, 5 + (di & 1) * 2, blood)
-                    draw_rect(mut fb, dx_pos, drip_y0 + d_off, 2, 2, pack_rgba(255, 210, 214))
-                }
-                di += 1
-            }
-        }
+        let pop_eased: f32 = motion.ease_at(motion.Ease.BackOut, clamp_f32(pop, 0.0, 1.0))
+        let pw: i32 = 132 + (pop_eased * 10.0).to_i32()
+        let px: i32 = FB_W.to_i32() - 18 - pw
+        draw_rounded_pill(mut fb, px, 16, pw, 54, 16, pill_bg, m_col, 0.80)
+        let m_scale: i32 = if pop_eased > 0.45 { 4 } else { 3 }
+        let my: i32 = if m_scale == 4 { 22 } else { 25 }
+        draw_glyph(mut fb, 23, px + 18, my, m_scale, m_col)
+        let _ = draw_u32(mut fb, mult, px + 18 + 6 * m_scale, my, m_scale, m_col, dark_blood, 1)
+        // Smooth combo timer bar inside pill
+        let bar_w: i32 = pw - 28
+        let fill_w: i32 = max_f32(2.0, bar_w.to_f32() * m_prog).to_i32()
+        draw_rect(mut fb, px + 14, 57, bar_w, 5, pack_rgba(52, 38, 56))
+        draw_rect(mut fb, px + 14, 57, fill_w, 5, m_col)
     }
 
-    // Punchy floating streak milestone callout above the black hole!
-    if state[ST_STREAK_TIMER] > 0.0 {
+    // Punchy Centered Pill Banner for Streak Milestones & Tier-Ups!
+    if state[ST_BANNER_TIMER] > 0.0 {
+        let b_text: str = match state[ST_BANNER_KIND].to_u32() {
+            2 => "RUSH HOUR",
+            3 => "SUBURB SHREDDER",
+            4 => "SKYLINE APOCALYPSE",
+            5 => "SWALLOW THE PLANET",
+            _ => "PLANET CORE EXPOSED",
+        }
+        let bw_p: i32 = b_text.len().to_i32() * 18 + 44
+        draw_rounded_pill(mut fb, (FB_W.to_i32() - bw_p) / 2, 18, bw_p, 40, 16, pill_bg, gold, 0.80)
+        draw_text_centered(mut fb, b_text, 28, 3, gold, dark_blood)
+    } else if state[ST_STREAK_TIMER] > 0.0 {
         let s_text: str = match state[ST_STREAK_BANNER].to_u32() {
             1 => "TASTY!",
             2 => "KILLING SPREE!",
@@ -324,62 +399,23 @@ pub fn draw_hud(mut fb: [u32], state: [f32], hsx: f32, hsy: f32, r_h: f32) {
             6 => "APOCALYPSE!",
             _ => "GODLIKE!",
         }
-        let s_scale: i32 = if state[ST_STREAK_TIMER] > 1.55 { 3 } else { 2 }
-        let sy_call: i32 = clamp_f32(hsy - r_hud - 42.0, 22.0, 420.0).to_i32()
-        draw_text_centered(mut fb, s_text, sy_call + 2, s_scale, shadow, 0)
-        draw_text_centered(mut fb, s_text, sy_call, s_scale, gold, dark_blood)
+        let sw_p: i32 = s_text.len().to_i32() * 18 + 44
+        draw_rounded_pill(mut fb, (FB_W.to_i32() - sw_p) / 2, 18, sw_p, 40, 16, pill_bg, blood, 0.80)
+        draw_text_centered(mut fb, s_text, 28, 3, gold, dark_blood)
     }
 
-    // World-anchored Size & Score floating directly beneath the event horizon ring
-    let ly: i32 = clamp_f32(hsy + r_hud * 0.96, 48.0, 468.0).to_i32()
-    let lx: i32 = clamp_f32(hsx - 36.0, 24.0, 840.0).to_i32()
-    if radius < 100.0 {
-        let m_int: u32 = radius.to_u32()
-        let m_dec: u32 = ((radius - m_int.to_f32()) * 10.0).to_u32()
-        let cx: i32 = draw_u32(mut fb, m_int, lx, ly, 2, white, shadow, 1)
-        draw_glyph(mut fb, 36, cx, ly, 2, white)
-        let cx2: i32 = draw_u32(mut fb, m_dec, cx + 10, ly, 2, white, shadow, 1)
-        draw_glyph(mut fb, 12, cx2 + 2, ly, 2, tier_col)
-    } else {
-        draw_text(mut fb, "PLANET", lx - 10, ly, 2, blood, shadow)
-    }
-    let _ = draw_u32(mut fb, state[ST_SCORE].to_u32(), lx - 10, ly + 22, 1, gold, shadow, 7)
-
-    // Minimal unboxed single-line footer (zero opaque box!)
-    draw_text(mut fb, "PTS", 18, 516, 1, cyan, shadow)
-    let _ = draw_u32(mut fb, state[ST_ACTIVE_PTS].to_u32(), 44, 516, 1, white, shadow, 7)
-    draw_time(mut fb, t, 120, 516, 1, cream, shadow)
-    if state[ST_MUTED] > 0.5 {
-        draw_text(mut fb, "[M] OFF", 182, 516, 1, blood, shadow)
-    } else {
-        draw_text(mut fb, "[M] SND", 182, 516, 1, pack_rgba(140, 255, 165), shadow)
-    }
-    draw_text(mut fb, "[F] STATS", 248, 516, 1, cyan, shadow)
-    draw_text(mut fb, "[R] RST", 326, 516, 1, cream, shadow)
-
-    // Toggleable unboxed [F] Blood Engine Telemetry
+    // Toggleable [F] Blood Engine Telemetry (hidden by default for clean release-ready presentation!)
     if state[ST_SHOW_TELEM] > 0.5 {
-        draw_text(mut fb, "FPS", 18, 16, 1, cyan, shadow)
-        let _ = draw_u32(mut fb, state[ST_FPS].to_u32(), 78, 16, 1, white, shadow, 1)
-        draw_text(mut fb, "TRIS", 18, 30, 1, cyan, shadow)
-        let _ = draw_u32(mut fb, state[ST_TRIS_DRAWN].to_u32(), 78, 30, 1, gold, shadow, 1)
-        draw_text(mut fb, "CROWD", 18, 44, 1, cyan, shadow)
-        let _ = draw_u32(mut fb, state[ST_CROWD_COUNT].to_u32(), 78, 44, 1, white, shadow, 1)
-        draw_text(mut fb, "CARS", 18, 58, 1, cyan, shadow)
-        let _ = draw_u32(mut fb, state[ST_VEH_COUNT].to_u32(), 78, 58, 1, white, shadow, 1)
-        draw_text(mut fb, "WASM KB", 18, 72, 1, cyan, shadow)
-        let _ = draw_u32(mut fb, state[ST_WASM_KB].to_u32(), 78, 72, 1, pack_rgba(140, 255, 165), shadow, 1)
-    }
-
-    // Unboxed sky-etched milestone banner
-    if state[ST_BANNER_TIMER] > 0.0 {
-        let b_text: str = match state[ST_BANNER_KIND].to_u32() {
-            2 => "RUSH HOUR",
-            3 => "SUBURB SHREDDER",
-            4 => "SKYLINE APOCALYPSE",
-            5 => "SWALLOW THE PLANET",
-            _ => "PLANET CORE EXPOSED",
-        }
-        draw_text_centered(mut fb, b_text, 28, 3, gold, dark_blood)
+        draw_rounded_pill(mut fb, 18, 82, 134, 88, 12, pill_bg, cyan, 0.76)
+        draw_text(mut fb, "FPS", 30, 92, 1, cyan, shadow)
+        let _ = draw_u32(mut fb, state[ST_FPS].to_u32(), 90, 92, 1, white, shadow, 1)
+        draw_text(mut fb, "TRIS", 30, 106, 1, cyan, shadow)
+        let _ = draw_u32(mut fb, state[ST_TRIS_DRAWN].to_u32(), 90, 106, 1, gold, shadow, 1)
+        draw_text(mut fb, "CROWD", 30, 120, 1, cyan, shadow)
+        let _ = draw_u32(mut fb, state[ST_CROWD_COUNT].to_u32(), 90, 120, 1, white, shadow, 1)
+        draw_text(mut fb, "CARS", 30, 134, 1, cyan, shadow)
+        let _ = draw_u32(mut fb, state[ST_VEH_COUNT].to_u32(), 90, 134, 1, white, shadow, 1)
+        draw_text(mut fb, "WASM KB", 30, 148, 1, cyan, shadow)
+        let _ = draw_u32(mut fb, state[ST_WASM_KB].to_u32(), 90, 148, 1, pack_rgba(140, 255, 165), shadow, 1)
     }
 }

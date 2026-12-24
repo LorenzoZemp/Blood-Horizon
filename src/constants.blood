@@ -142,6 +142,38 @@ pub const BLOOD_W: u64 = 192
 pub const BLOOD_H: u64 = 192
 pub const BLOOD_WORLD_HALF: f32 = 400.0
 
+// Dedicated 3D tumbling detached-part / chunk pool (limbs, heads, car parts, roofs, wall slabs)
+pub const MAX_CHUNKS: u64 = 768
+pub const CHUNK_STRIDE: u64 = 16
+pub const CHF_X: u64 = 0
+pub const CHF_Y: u64 = 1
+pub const CHF_Z: u64 = 2
+pub const CHF_VX: u64 = 3
+pub const CHF_VY: u64 = 4
+pub const CHF_VZ: u64 = 5
+pub const CHF_ROT: u64 = 6
+pub const CHF_PITCH: u64 = 7
+pub const CHF_VROT: u64 = 8
+pub const CHF_VPITCH: u64 = 9
+pub const CHF_SX: u64 = 10
+pub const CHF_SY: u64 = 11
+pub const CHF_SZ: u64 = 12
+pub const CHF_COL1: u64 = 13
+pub const CHF_COL2: u64 = 14
+pub const CHF_META: u64 = 15
+
+pub const CHK_DEAD: u32 = 0
+pub const CHK_LIMB: u32 = 1
+pub const CHK_HEAD: u32 = 2
+pub const CHK_TORSO: u32 = 3
+pub const CHK_WHEEL: u32 = 4
+pub const CHK_CAR_PART: u32 = 5
+pub const CHK_GLASS: u32 = 6
+pub const CHK_ROOF: u32 = 7
+pub const CHK_WALL: u32 = 8
+pub const CHK_FOLIAGE: u32 = 9
+pub const CHK_STONE: u32 = 10
+
 // Swallow log for end-screen spew finale
 pub const SWALLOW_LOG_MAX: u64 = 512
 
@@ -221,6 +253,26 @@ pub const ST_MULT_POP: u64 = 56
 pub const ST_STREAK_BANNER: u64 = 57
 pub const ST_STREAK_TIMER: u64 = 58
 pub const ST_ACC_COUNT: u64 = 45
+
+// Extended spring, timeline slow-mo, noise & chunk state (indices 128..159, outside audio ring 64..127)
+pub const ST_CAM_VX: u64 = 128
+pub const ST_CAM_VZ: u64 = 129
+pub const ST_CAM_VDIST: u64 = 130
+pub const ST_RADIUS_V: u64 = 131
+pub const ST_GULP_V: u64 = 132
+pub const ST_SLOWMO_ELAPSED: u64 = 133
+pub const ST_SLOWMO_HOLD: u64 = 134
+pub const ST_SLOWMO_BLEND: u64 = 135
+pub const ST_SLOWMO_MIN_RATE: u64 = 136
+pub const ST_IMPACT_FLASH_AT: u64 = 137
+pub const ST_IMPACT_FLASH_STR: u64 = 138
+pub const ST_CHUNK_CURSOR: u64 = 139
+pub const ST_BUMP_COOLDOWN: u64 = 140
+pub const ST_NOISE_SEED: u64 = 141
+pub const ST_KILL_BURST_CNT: u64 = 142
+pub const ST_KILL_BURST_T: u64 = 143
+pub const ST_IMPACT_FLASH_VAL: u64 = 144
+pub const ST_MULT_POP_V: u64 = 145
 
 // Audio event ring inside state[64..128]
 pub const ST_EV_WRITE: u64 = 50
