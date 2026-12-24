@@ -166,9 +166,25 @@ priv fn shade_ground_px(wx: f32, wz: f32, elapsed: f32, chaos: f32) -> u32 {
                     c = if st_l == 0 { pack_rgba(122, 196, 110) } else { pack_rgba(108, 184, 100) }
                 }
             } else {
-                let p_grid: f32 = (wx + 320.0) - std.f32.floor((wx + 320.0) / 4.0) * 4.0
-                let p_grid_z: f32 = (wz + 320.0) - std.f32.floor((wz + 320.0) / 4.0) * 4.0
-                c = if p_grid < 0.18 || p_grid_z < 0.18 { pack_rgba(186, 184, 176) } else { pack_rgba(208, 206, 198) }
+                // Handcrafted downtown plazas: warm sandstone pedestrian promenades, green corner planter borders & neat parking bays!
+                let bx_d: f32 = (wx + 352.0) - std.f32.floor((wx + 352.0) / ROAD_STEP) * ROAD_STEP
+                let bz_d: f32 = (wz + 352.0) - std.f32.floor((wz + 352.0) / ROAD_STEP) * ROAD_STEP
+                let near_edge_d: bool = dx_r < SIDEWALK_HALF + 1.4 || dz_r < SIDEWALK_HALF + 1.4
+                let in_planter: bool = near_edge_d && (abs_f32(bx_d - 22.0) > 4.5 && abs_f32(bz_d - 22.0) > 4.5)
+                let p_grid: f32 = (wx + 320.0) - std.f32.floor((wx + 320.0) / 4.4) * 4.4
+                let p_grid_z: f32 = (wz + 320.0) - std.f32.floor((wz + 320.0) / 4.4) * 4.4
+                if in_planter {
+                    c = pack_rgba(92, 162, 86)
+                } else {
+                    let warm_tile: u32 = (std.f32.floor((wx + 320.0) / 4.4) + std.f32.floor((wz + 320.0) / 4.4)).to_i32().to_u32() & 1
+                    c = if p_grid < 0.16 || p_grid_z < 0.16 {
+                        pack_rgba(196, 190, 178)
+                    } else if warm_tile == 0 {
+                        pack_rgba(222, 216, 204)
+                    } else {
+                        pack_rgba(214, 208, 196)
+                    }
+                }
             }
         }
     }
@@ -249,18 +265,18 @@ priv fn render_raycast_ground(
                         let s3: f32 = sin_f32(wx * 5.20 + wz * 4.80) * 0.5
                         let b_eff: f32 = bval + s1 * 0.19 + s2 * 0.11 + s3 * 0.045
                         if b_eff > 0.56 {
-                            // Thin, natural feathered wet edge soaking cleanly into grass, stone & asphalt (no raised 3D gel bevel!)
-                            let cov: f32 = smoothstep_f32(0.56, 0.65, b_eff)
-                            let thick: f32 = clamp_f32((b_eff - 0.56) * 1.60, 0.0, 1.0)
-                            let wet_edge: u32 = pack_rgba(202, 12, 26)
-                            let ruby_mid: u32 = pack_rgba(162, 6, 18)
-                            let deep_crimson: u32 = pack_rgba(122, 4, 15)
-                            let fluid_c: u32 = if thick < 0.50 {
-                                lerp_rgba(wet_edge, ruby_mid, thick / 0.50)
+                            // Crisp, hard-edged stylized organic liquid puddles (native to Donut County / Goose Game flat-shaded aesthetic!)
+                            let cov: f32 = smoothstep_f32(0.56, 0.584, b_eff)
+                            let thick: f32 = clamp_f32((b_eff - 0.56) * 2.1, 0.0, 1.0)
+                            let wet_edge: u32 = pack_rgba(218, 16, 30)
+                            let ruby_mid: u32 = pack_rgba(176, 8, 20)
+                            let deep_crimson: u32 = pack_rgba(128, 4, 15)
+                            let fluid_c: u32 = if thick < 0.42 {
+                                lerp_rgba(wet_edge, ruby_mid, thick / 0.42)
                             } else {
-                                lerp_rgba(ruby_mid, deep_crimson, (thick - 0.50) / 0.50)
+                                lerp_rgba(ruby_mid, deep_crimson, (thick - 0.42) / 0.58)
                             }
-                            let alpha: f32 = cov * (0.68 + thick * 0.22)
+                            let alpha: f32 = cov * (0.86 + thick * 0.10)
                             col = lerp_rgba(col, fluid_c, alpha)
                         }
                     }
@@ -598,19 +614,29 @@ pub fn render_frame(
                 let c1: u32 = std.f32.to_bits(bldgs[b + BF_COL1])
                 let c2: u32 = std.f32.to_bits(bldgs[b + BF_COL2])
                 let spag: f32 = if st == ES_PULLING { bldgs[b + BF_SWALLOW_T] } else { 0.0 }
-                // Clean south camera-corridor cutaway: never let foreground roofs block the bottom 25-30% of the viewport or cover the hole!
+                // Clean south camera-corridor cutaway:
+                // - Suburban houses south of the hole cut away cleanly so roofs never block the street.
+                // - Downtown midrises/skyscrapers south of the hole step down into stylish low-rise 2-story terrace podiums
+                //   so downtown foreground blocks stay rich and architectural instead of empty grey concrete pads!
+                let fg_podium: bool = false
                 if !is_title && kind <= BK_CRUST && oz > hz + hr * 0.28 {
                     let (_, top_cy, top_cz) = to_cam_space(ox, oy + full_bh, oz, cam_x, cam_y, cam_z)
                     let (_, mid_cy, mid_cz) = to_cam_space(ox, oy + full_bh * 0.35, oz, cam_x, cam_y, cam_z)
                     let sy_mid: f32 = if mid_cz > 0.8 { FB_H.to_f32() * 0.5 - mid_cy * (CAM_FOCAL / mid_cz) } else { FB_H.to_f32() }
                     let sy_top: f32 = if top_cz > 0.8 { FB_H.to_f32() * 0.5 - top_cy * (CAM_FOCAL / top_cz) } else { FB_H.to_f32() }
                     if top_cz < cam_dist * 0.64 || (top_cz < cam_dist * 0.90 && (sy_mid > FB_H.to_f32() * 0.56 || sy_top > FB_H.to_f32() * 0.58)) {
-                        bi += 1
-                        continue
+                        if kind >= BK_MIDRISE && kind <= BK_SKYSCRAPER && mid_cz > cam_dist * 0.45 && oz > hz + hr * 1.15 {
+                            fg_podium = true
+                        } else {
+                            bi += 1
+                            continue
+                        }
                     }
                 }
                 // Progressive collapse & sink when buildings are being torn apart (no rigid upright tower sitting under hovering chunks!)
-                let bh: f32 = if spag > 0.08 && kind <= BK_SKYSCRAPER {
+                let bh: f32 = if fg_podium {
+                    6.8 + (bi % 3).to_f32() * 1.8
+                } else if spag > 0.08 && kind <= BK_SKYSCRAPER {
                     full_bh * clamp_f32(1.0 - (spag - 0.08) * 0.86, 0.20, 1.0)
                 } else {
                     full_bh
@@ -734,24 +760,25 @@ pub fn render_frame(
                             draw_box_3d(mut fb_raw, mut zbuf, mut state, ox, oy + 1.25, oz + bd * 0.51, bw * 0.40, 1.15, 0.14, 1.0, 0.0, pack_rgba(255, 240, 170), pack_rgba(164, 232, 255), fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag, 1, true)
                             draw_box_3d(mut fb_raw, mut zbuf, mut state, ox, oy + 1.18, oz + bd * 0.56, 0.68, 1.08, 0.10, 1.0, 0.0, pack_rgba(122, 74, 44), pack_rgba(112, 66, 38), fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag, 1, false)
                             draw_box_3d(mut fb_raw, mut zbuf, mut state, ox - bw * 0.51, oy + 1.45, oz, 0.10, 0.95, bd * 0.28, 1.0, 0.0, pack_rgba(164, 232, 255), pack_rgba(164, 232, 255), fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag, 1, true)
-                            // Framed rooftop sign w/ support posts + HVAC box
+                            // Handcrafted framed rooftop sign with cream nameplate & emblem stripes + support posts + HVAC box
                             draw_box_3d(mut fb_raw, mut zbuf, mut state, ox, oy + bh + 1.45, oz + bd * 0.35, bw * 0.34, 0.72, 0.24, 1.0, 0.0, c2, scale_rgba(c2, 0.92), fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag, 1, false)
+                            draw_box_3d(mut fb_raw, mut zbuf, mut state, ox, oy + bh + 1.45, oz + bd * 0.35 + 0.24, bw * 0.28, 0.46, 0.06, 1.0, 0.0, trim_c, trim_c, fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag, 1, false)
+                            draw_box_3d(mut fb_raw, mut zbuf, mut state, ox, oy + bh + 1.56, oz + bd * 0.35 + 0.29, bw * 0.21, 0.11, 0.04, 1.0, 0.0, c2, c2, fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag, 1, false)
+                            draw_box_3d(mut fb_raw, mut zbuf, mut state, ox, oy + bh + 1.30, oz + bd * 0.35 + 0.29, bw * 0.15, 0.07, 0.04, 1.0, 0.0, pack_rgba(72, 64, 76), pack_rgba(72, 64, 76), fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag, 1, false)
                             draw_box_3d(mut fb_raw, mut zbuf, mut state, ox - bw * 0.22, oy + bh + 0.65, oz + bd * 0.35, 0.14, 0.45, 0.14, 1.0, 0.0, pack_rgba(72, 76, 84), pack_rgba(72, 76, 84), fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag, 1, false)
                             draw_box_3d(mut fb_raw, mut zbuf, mut state, ox + bw * 0.22, oy + bh + 0.65, oz + bd * 0.35, 0.14, 0.45, 0.14, 1.0, 0.0, pack_rgba(72, 76, 84), pack_rgba(72, 76, 84), fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag, 1, false)
                             draw_box_3d(mut fb_raw, mut zbuf, mut state, ox - bw * 0.22, oy + bh + 0.78, oz - bd * 0.20, 1.05, 0.42, 0.85, 1.0, 0.0, pack_rgba(182, 188, 196), pack_rgba(154, 160, 168), fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag, 1, false)
                         } else if kind == BK_MIDRISE {
-                            let fy: f32 = 4.5
+                            let fy: f32 = 4.2
                             let fl_i: u32 = 0
-                            while fy < bh - 2.5 {
+                            while fy < bh - 2.0 {
                                 draw_box_3d(mut fb_raw, mut zbuf, mut state, ox, oy + fy, oz, bw * 0.515, 0.95, bd * 0.515, 1.0, 0.0, c2, c2, fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag, 1, true)
                                 if (fl_i & 1) == 1 {
-                                    // Protruding balcony ledge
                                     draw_box_3d(mut fb_raw, mut zbuf, mut state, ox, oy + fy - 0.95, oz + bd * 0.5 + 0.45, bw * 0.34, 0.16, 0.45, 1.0, 0.0, pack_rgba(222, 218, 210), pack_rgba(196, 192, 184), fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag, 1, false)
                                 }
                                 fy += 5.4
                                 fl_i += 1
                             }
-                            // 4 vertical corner masonry pilasters + lobby entrance canopy
                             let px_s: f32 = -1.0
                             while px_s <= 1.0 {
                                 let pz_s: f32 = -1.0
@@ -762,18 +789,30 @@ pub fn render_frame(
                                 px_s += 2.0
                             }
                             draw_box_3d(mut fb_raw, mut zbuf, mut state, ox, oy + 2.4, oz + bd * 0.5 + 1.1, 2.6, 0.18, 1.1, 1.0, 0.0, pack_rgba(68, 78, 92), pack_rgba(58, 66, 78), fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag, 1, false)
-                            // Parapet trim + HVAC box + wooden water tower on 4 stilts
+                            // Handcrafted downtown rooftops: parapet rim + varied penthouses, rooftop gardens, helipads, skylights & water towers!
                             draw_box_3d(mut fb_raw, mut zbuf, mut state, ox, oy + bh + 0.45, oz, bw * 0.52, 0.45, bd * 0.52, 1.0, 0.0, scale_rgba(c1, 0.88), scale_rgba(c1, 0.82), fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag, 1, false)
-                            draw_box_3d(mut fb_raw, mut zbuf, mut state, ox - bw * 0.24, oy + bh + 1.15, oz + bd * 0.16, 1.35, 0.55, 1.15, 1.0, 0.0, pack_rgba(182, 188, 196), pack_rgba(154, 160, 168), fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag, 1, false)
-                            if (seed & 1) == 0 {
-                                let wtx: f32 = ox + bw * 0.18
-                                let wtz: f32 = oz - bd * 0.14
-                                draw_box_3d(mut fb_raw, mut zbuf, mut state, wtx - 0.9, oy + bh + 1.4, wtz - 0.9, 0.16, 0.9, 0.16, 1.0, 0.0, pack_rgba(98, 92, 86), pack_rgba(98, 92, 86), fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag, 1, false)
-                                draw_box_3d(mut fb_raw, mut zbuf, mut state, wtx + 0.9, oy + bh + 1.4, wtz - 0.9, 0.16, 0.9, 0.16, 1.0, 0.0, pack_rgba(98, 92, 86), pack_rgba(98, 92, 86), fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag, 1, false)
-                                draw_box_3d(mut fb_raw, mut zbuf, mut state, wtx - 0.9, oy + bh + 1.4, wtz + 0.9, 0.16, 0.9, 0.16, 1.0, 0.0, pack_rgba(98, 92, 86), pack_rgba(98, 92, 86), fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag, 1, false)
-                                draw_box_3d(mut fb_raw, mut zbuf, mut state, wtx + 0.9, oy + bh + 1.4, wtz + 0.9, 0.16, 0.9, 0.16, 1.0, 0.0, pack_rgba(98, 92, 86), pack_rgba(98, 92, 86), fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag, 1, false)
-                                draw_frustum_6(mut fb_raw, mut zbuf, mut state, wtx, oy + bh + 2.2, wtz, 1.6, 1.6, wtx, oy + bh + 5.0, wtz, 1.6, 1.6, 1.0, 0.0, pack_rgba(162, 114, 72), true, true, fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag)
-                                draw_cone_3d(mut fb_raw, mut zbuf, mut state, wtx, oy + bh + 5.0, wtz, wtx, oy + bh + 6.5, wtz, 1.75, pack_rgba(116, 108, 102), fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag)
+                            let rt_k: u32 = seed % 3
+                            if rt_k == 0 {
+                                // Stepped rooftop penthouse + twin HVAC + wooden water tower
+                                draw_box_3d(mut fb_raw, mut zbuf, mut state, ox - bw * 0.12, oy + bh + 1.65, oz - bd * 0.10, bw * 0.26, 1.25, bd * 0.26, 1.0, 0.0, scale_rgba(c1, 1.08), scale_rgba(c1, 0.94), fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag, 1, false)
+                                let wtx: f32 = ox + bw * 0.20
+                                let wtz: f32 = oz + bd * 0.16
+                                draw_frustum_6(mut fb_raw, mut zbuf, mut state, wtx, oy + bh + 1.4, wtz, 1.5, 1.5, wtx, oy + bh + 4.4, wtz, 1.5, 1.5, 1.0, 0.0, pack_rgba(168, 118, 74), true, true, fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag)
+                                draw_cone_3d(mut fb_raw, mut zbuf, mut state, wtx, oy + bh + 4.4, wtz, wtx, oy + bh + 5.8, wtz, 1.68, pack_rgba(116, 108, 102), fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag)
+                            } else if rt_k == 1 {
+                                // Lush rooftop terrace garden + glass atrium skylight!
+                                draw_box_3d(mut fb_raw, mut zbuf, mut state, ox, oy + bh + 0.95, oz, bw * 0.42, 0.22, bd * 0.42, 1.0, 0.0, pack_rgba(104, 182, 96), pack_rgba(88, 154, 82), fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag, 1, false)
+                                draw_box_3d(mut fb_raw, mut zbuf, mut state, ox - bw * 0.14, oy + bh + 1.45, oz - bd * 0.12, bw * 0.18, 0.42, bd * 0.18, 1.0, 0.0, pack_rgba(156, 228, 250), pack_rgba(128, 206, 236), fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag, 1, true)
+                                draw_lowpoly_sphere_3d(mut fb_raw, mut zbuf, mut state, ox + bw * 0.22, oy + bh + 1.85, oz + bd * 0.18, 1.15, 0.95, 1.15, pack_rgba(112, 194, 100), fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag)
+                            } else {
+                                // Helipad rooftop deck (slate pad + bright yellow-cream H) + silver radio mast!
+                                draw_box_3d(mut fb_raw, mut zbuf, mut state, ox, oy + bh + 0.92, oz, bw * 0.36, 0.14, bd * 0.36, 1.0, 0.0, pack_rgba(78, 86, 98), pack_rgba(64, 70, 82), fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag, 1, false)
+                                draw_box_3d(mut fb_raw, mut zbuf, mut state, ox - 1.1, oy + bh + 1.08, oz, 0.26, 0.05, 1.45, 1.0, 0.0, pack_rgba(248, 214, 96), pack_rgba(248, 214, 96), fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag, 1, true)
+                                draw_box_3d(mut fb_raw, mut zbuf, mut state, ox + 1.1, oy + bh + 1.08, oz, 0.26, 0.05, 1.45, 1.0, 0.0, pack_rgba(248, 214, 96), pack_rgba(248, 214, 96), fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag, 1, true)
+                                draw_box_3d(mut fb_raw, mut zbuf, mut state, ox, oy + bh + 1.08, oz, 1.15, 0.05, 0.26, 1.0, 0.0, pack_rgba(248, 214, 96), pack_rgba(248, 214, 96), fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag, 1, true)
+                                if !fg_podium {
+                                    draw_cone_3d(mut fb_raw, mut zbuf, mut state, ox + bw * 0.34, oy + bh + 0.9, oz - bd * 0.34, ox + bw * 0.34, oy + bh + 7.2, oz - bd * 0.34, 0.42, pack_rgba(218, 224, 234), fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag)
+                                }
                             }
                         }
                     }
@@ -794,6 +833,11 @@ pub fn render_frame(
             let rad: f32 = props[b + PF_RADIUS]
             if ox >= vis_x0 - 8.0 && ox <= vis_x1 + 8.0 && oz >= vis_z0 - 8.0 && oz <= vis_z1 + 8.0 {
                 let kind: u32 = props[b + PF_KIND].to_u32()
+                // Cull sub-5px micro-props at wide downtown zoom so plazas stay crisp & un-speckled!
+                if cam_dist > 62.0 && rad < 1.15 && kind != PRK_TREE {
+                    pi += 1
+                    continue
+                }
                 let col: u32 = std.f32.to_bits(props[b + PF_COLOR])
                 let spag: f32 = if st == ES_PULLING { props[b + PF_SWALLOW_T] } else { 0.0 }
                 if kind == PRK_TREE {
@@ -1026,7 +1070,7 @@ pub fn render_frame(
                         }
                     } else if cz_s < 72.0 && kind == CK_PED {
                         draw_human_mid_3d(mut fb_raw, mut zbuf, mut state, ox, oy + bob, oz, cs_f, sn_f, col, seed, fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, spag)
-                    } else {
+                    } else if cam_dist < 64.0 {
                         let iz: f32 = CAM_FOCAL / cz_s
                         let sx: i32 = (FB_W.to_f32() * 0.5 + cx_s * iz).to_i32()
                         let sy: i32 = (FB_H.to_f32() * 0.5 - cy_s * iz).to_i32()
@@ -1220,8 +1264,8 @@ pub fn render_frame(
     // Computes smooth 3D liquid surface normals from density gradients, Beer-Lambert optical absorption,
     // background refraction, Fresnel sky reflection, subsurface bright-red glow & razor-sharp white sun speculars!
     if f_min_x < f_max_x && f_min_y < f_max_y {
-        // Iso-surface threshold strictly above isolated 2-particle globs so ZERO stray jellybeans appear on clean asphalt!
-        let f_thr: f32 = 192.0
+        // Balanced fluid-sim iso-surface threshold: cohesive, vivid inward-curving liquid streams with zero stray lone balls!
+        let f_thr: f32 = 162.0
         // Smoothly deepen internal shadow contrast & dial down specular sparkles at macro zoom so 24M flows read as sculptural crimson waves!
         let dist_spec_k: f32 = clamp_f32(1.0 - (cam_dist - 36.0) / 98.0, 0.16, 1.0)
         let norm_k: f32 = 0.0046 * (0.48 + 0.52 * dist_spec_k)
@@ -1229,7 +1273,6 @@ pub fn render_frame(
         let cherry_core: u32 = pack_rgba(218, 8, 20)
         let ruby_deep: u32 = pack_rgba(116, 3, 13)
         let sky_refl: u32 = pack_rgba(218, 244, 255)
-        let spec_white: u32 = pack_rgba(255, 252, 254)
         let py: i32 = max_f32(2.0, f_min_y.to_f32()).to_i32()
         let py_end: i32 = min_f32((h_i6 - 3).to_f32(), f_max_y.to_f32()).to_i32()
         let px_start: i32 = max_f32(2.0, f_min_x.to_f32()).to_i32()
@@ -1287,8 +1330,9 @@ pub fn render_frame(
                     let s4: f32 = s2 * s2
                     let s16: f32 = s4 * s4 * s4 * s4
                     let spec_tight: f32 = s16 * s16
-                    if spec_tight > 0.12 {
-                        out_c = lerp_rgba(out_c, spec_white, clamp_f32(spec_tight * 1.35 * dist_spec_k, 0.0, 0.88) * cov)
+                    if spec_tight > 0.16 {
+                        // Stylized wet liquid highlight (soft rosy-white sheen, NEVER shiny plastic balloon glare!)
+                        out_c = lerp_rgba(out_c, pack_rgba(255, 224, 228), clamp_f32((spec_tight - 0.16) * 0.95 * dist_spec_k, 0.0, 0.56) * cov)
                     }
                     fb_raw[idx] = out_c
                 }
@@ -1312,11 +1356,11 @@ pub fn render_frame(
     let r_lens2: f32 = r_lens * r_lens
     let r_wave: f32 = r_h * (1.12 + (1.4 - gulp) * 1.8)
     let void_c: u32 = pack_rgba(3, 1, 6)
-    let inner_crimson: u32 = pack_rgba(148, 8, 34)
-    let inner_violet: u32 = pack_rgba(88, 16, 142)
-    let ring_hot: u32 = pack_rgba(255, 248, 206)
-    let ring_orange: u32 = pack_rgba(255, 108, 24)
-    let ring_red: u32 = pack_rgba(255, 22, 48)
+    let inner_crimson: u32 = pack_rgba(116, 10, 22)
+    let inner_violet: u32 = pack_rgba(38, 6, 14)
+    let ring_hot: u32 = pack_rgba(255, 238, 196)
+    let ring_orange: u32 = pack_rgba(232, 92, 24)
+    let ring_red: u32 = pack_rgba(218, 18, 36)
     let w_i: i32 = FB_W.to_i32()
     let h_i: i32 = FB_H.to_i32()
 
@@ -1363,15 +1407,14 @@ pub fn render_frame(
                         let rn: f32 = d / max_f32(1.0, r_rim)
                         if occl_solid {
                             // Standing rim skyscraper/fountain stays crisp at outer edge with smooth recessed rim drop shadow!
-                            let is_tall_rim: bool = (zb < z_ground - max_f32(2.4, hr * 0.20)) && rn > 0.68
+                            let is_tall_rim: bool = (zb < z_ground - max_f32(2.4, hr * 0.20)) && rn > 0.74
                             if is_tall_rim {
-                                let rim_ao: f32 = smoothstep_f32(0.64, 0.98, rn)
-                                fb[idx] = lerp_rgba(void_c, scale_rgba(fb_raw[idx], 0.78 + 0.22 * rim_ao), 0.22 + 0.78 * rim_ao)
+                                let rim_ao: f32 = smoothstep_f32(0.70, 0.98, rn)
+                                fb[idx] = lerp_rgba(void_c, scale_rgba(fb_raw[idx], 0.74 + 0.26 * rim_ao), 0.18 + 0.82 * rim_ao)
                             } else {
-                                // Deep abyssal pit darkening: chunks sinking into the hole darken & fade smoothly into pitch-black void!
-                                let pit_vis: f32 = smoothstep_f32(0.46, 0.96, rn)
-                                let dark_c: u32 = lerp_rgba(void_c, scale_rgba(fb_raw[idx], 0.52 + 0.48 * pit_vis), pit_vis * pit_vis)
-                                fb[idx] = dark_c
+                                // Smooth deep abyssal fade so falling chunks vanish naturally before entering the lower void (ZERO sharp circular cutout!)
+                                let pit_vis: f32 = smoothstep_f32(0.72, 0.98, rn)
+                                fb[idx] = lerp_rgba(void_c, scale_rgba(fb_raw[idx], 0.45 + 0.55 * pit_vis), pit_vis * pit_vis)
                             }
                         } else {
                             // Tactile 3D recessed ground-cut pit (clear Donut County stone/earth bevel wall even at 0.8M!)
@@ -1398,14 +1441,7 @@ pub fn render_frame(
                         let inv_s: f32 = 1.0 - s
                         let bell: f32 = sin_f32(s * PI) * inv_s * inv_s
                         let defl: f32 = r_h * (0.14 + chaos * 0.08 + gulp * 0.05) * bell
-                        let wave_glow: f32 = 0.0
-                        if gulp > 0.02 {
-                            let wd: f32 = abs_f32(d - r_wave)
-                            if wd < r_h * 0.26 {
-                                let wt: f32 = 1.0 - wd / (r_h * 0.26)
-                                wave_glow = wt * gulp * 0.28 * inv_s
-                            }
-                        }
+                        let _ = r_wave
                         let swirl_a: f32 = (0.06 + chaos * 0.07) * bell
                         let ca: f32 = cos_f32(swirl_a); let sa: f32 = sin_f32(swirl_a)
                         let rx_d: f32 = dx * ca - dy * sa; let ry_d: f32 = dx * sa + dy * ca
@@ -1422,15 +1458,15 @@ pub fn render_frame(
                         let c_bot: u32 = lerp_rgba(fb_raw[r1], fb_raw[r1 + 1], tx)
                         let out_c: u32 = lerp_rgba(c_top, c_bot, ty)
 
-                        // Crisp tight recessed pit lip (NO wide muddy grey smudge on sidewalks!) + subtle horizon ember edge
+                        // Crisp tight recessed pit lip (ZERO muddy orange/beige outer aura washing out crosswalks!)
                         let lip_w: f32 = max_f32(3.5, r_rim * 0.11)
                         if d < r_rim + lip_w {
                             let t: f32 = (d - r_rim) / lip_w
                             let t_inv: f32 = 1.0 - t
-                            let lip_sh: f32 = t_inv * t_inv * 0.56
-                            out_c = lerp_rgba(out_c, pack_rgba(32, 18, 28), lip_sh)
-                            if t < 0.55 && hr >= 1.8 {
-                                let ft: f32 = t / 0.55
+                            let lip_sh: f32 = t_inv * t_inv * 0.54
+                            out_c = lerp_rgba(out_c, pack_rgba(28, 14, 22), lip_sh)
+                            if t < 0.45 && hr >= 2.2 {
+                                let ft: f32 = t / 0.45
                                 let doppler: f32 = 0.78 + 0.28 * cos_f32(ang - elapsed * 1.4)
                                 let arm: f32 = 0.62 + 0.38 * sin_f32(ang * 3.0 - elapsed * 6.4 - ft * 4.0)
                                 let fire_c: u32 = if ft < 0.30 {
@@ -1438,11 +1474,11 @@ pub fn render_frame(
                                 } else {
                                     lerp_rgba(ring_orange, ring_red, (ft - 0.30) / 0.70)
                                 }
-                                let glow_k: f32 = clamp_f32((1.0 - ft) * (1.0 - ft) * arm * doppler * (0.45 + chaos * 0.30 + gulp * 0.14), 0.0, 0.80)
+                                let glow_k: f32 = clamp_f32((1.0 - ft) * (1.0 - ft) * arm * doppler * (0.38 + chaos * 0.28), 0.0, 0.72)
                                 out_c = lerp_rgba(out_c, fire_c, glow_k)
                             }
                         }
-                        fb[idx] = if wave_glow > 0.01 { add_glow_rgba(out_c, ring_orange, wave_glow) } else { out_c }
+                        fb[idx] = out_c
                     }
                 }
                 x += 1

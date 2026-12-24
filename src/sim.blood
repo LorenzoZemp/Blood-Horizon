@@ -204,19 +204,21 @@ priv fn spawn_blood_stream_chain(
     let perp_z: f32 = dir_x
     let n_gen: noise.Noise = noise.Noise { seed: std.f32.to_bits(state[ST_NOISE_SEED]) }
     let elapsed: f32 = state[ST_ELAPSED]
-    let count: u64 = clamp_f32((segs * 2 + 6).to_f32(), 14.0, 34.0).to_u64()
-    let span: f32 = min_f32(d * 0.82, max_f32(1.4, hr * 1.45 + 1.4))
+    // Keep airborne blood tightly anchored to tearing entities around the rim (ZERO spider-legs across distant blocks!)
+    if d > hr * 2.55 + 3.5 { return }
+    let count: u64 = clamp_f32((segs * 2 + 6).to_f32(), 16.0, 32.0).to_u64()
+    let span: f32 = min_f32(d * 0.90, max_f32(1.4, hr * 1.42 + 2.0))
 
     let i: u64 = 0
     while i < count {
         let t: f32 = i.to_f32() / max_f32(1.0, (count - 1).to_f32())
         let curve_t: f32 = motion.ease_at(motion.Ease.QuadOut, t)
-        let arch: f32 = sin_f32(t * PI) * min_f32(arch_h, 2.2 + hr * 0.14)
-        // Spiral inward toward the singularity (always curves smoothly INTO gravity!)
-        let bend: f32 = sin_f32(t * PI) * (0.28 + abs_f32(swirl_bias) * 0.32) * (0.35 + span * 0.22)
-        let jit: f32 = 0.05 + t * 0.06
+        let arch: f32 = sin_f32(t * PI) * min_f32(arch_h, 1.55 + hr * 0.08)
+        // Smooth inward vortex arc spiraling cleanly INTO the black hole rim!
+        let bend: f32 = sin_f32(t * PI) * (0.36 + abs_f32(swirl_bias) * 0.24) * (0.28 + span * 0.22)
+        let jit: f32 = 0.05 + t * 0.05
         let wx: f32 = ox + dir_x * (span * curve_t) + perp_x * bend + (state_rand(mut state) - 0.5) * jit
-        let wy: f32 = max_f32(0.16, oy * (1.0 - t * 0.72) + arch + 0.12 * t + (state_rand(mut state) - 0.5) * jit)
+        let wy: f32 = max_f32(0.18, oy * (1.0 - t * 0.76) + arch + 0.10 * t + (state_rand(mut state) - 0.5) * jit)
         let wz: f32 = oz + dir_z * (span * curve_t) + perp_z * bend + (state_rand(mut state) - 0.5) * jit
         let curl = n_gen.curl3(wx * 0.24, wy * 0.24 + elapsed * 0.75, wz * 0.24)
 
@@ -225,13 +227,14 @@ priv fn spawn_blood_stream_chain(
         p_pos[P_OFF_Y + slot] = wy
         p_pos[P_OFF_Z + slot] = wz
 
-        let spd: f32 = (7.2 + hr * 2.4) * (0.85 + 0.45 * t)
-        let tang: f32 = spd * 0.38
-        p_vel[P_OFF_X + slot] = dir_x * spd + perp_x * tang + curl.x * 1.1
-        p_vel[P_OFF_Y + slot] = (0.6 - 1.8 * t) * min_f32(arch_h, 2.0) + curl.y * 0.6
-        p_vel[P_OFF_Z + slot] = dir_z * spd + perp_z * tang + curl.z * 1.1
+        let spd: f32 = (7.6 + hr * 2.5) * (0.85 + 0.42 * t)
+        let tang: f32 = spd * 0.44
+        p_vel[P_OFF_X + slot] = dir_x * spd + perp_x * tang + curl.x * 0.9
+        p_vel[P_OFF_Y + slot] = (0.35 - 1.6 * t) * min_f32(arch_h, 1.4) + curl.y * 0.4
+        p_vel[P_OFF_Z + slot] = dir_z * spd + perp_z * tang + curl.z * 0.9
 
-        let r_scale: u32 = (126.0 - t * 44.0 + sin_f32(t * 10.0) * 8.0).to_u32()
+        // Tapered dynamic liquid ribbon: rich glossy body -> sleek whipping tail (NO sausage uniform width!)
+        let r_scale: u32 = (132.0 - t * 62.0).to_u32()
         p_col[slot] = pack_rgba(255, 18, 34)
         p_meta[slot] = pack_meta(PK_BLOOD_STREAM, r_scale, 46 + ((count - i).to_u32() & 23), PF_ORGANIC)
         let _ = with_foam
@@ -259,24 +262,27 @@ priv fn spawn_intestine_rope(
     let d: f32 = sqrt_f32(dx * dx + dz * dz) + 0.01
     let px_n: f32 = -dz / d
     let pz_n: f32 = dx / d
-    let amp: f32 = clamp_f32(d * 0.10, 0.16, 0.95)
+    // Fine fan of delicate inward-whipping spray droplets (replaces any thick single gummy-worm arc!)
+    let hr_c: f32 = state[ST_RADIUS]
+    if d > hr_c * 2.15 + 2.4 { return }
+    let segs_c: u64 = min_f32(segments.to_f32(), 14.0).to_u64()
     let i: u64 = 0
-    while i < segments {
-        let t: f32 = (i.to_f32() + 0.1) / segments.to_f32()
-        let wave: f32 = sin_f32(t * 7.5 + phase_off) * amp * (1.0 - t * 0.55)
-        let arch: f32 = sin_f32(t * PI) * (0.38 + min_f32(d * 0.10, 0.85))
+    while i < segs_c {
+        let t: f32 = (i.to_f32() + 0.1) / max_f32(1.0, segs_c.to_f32())
+        let spread: f32 = (if (i & 1) == 0 { 1.0 } else { -0.55 }) * sin_f32(t * PI) * min_f32(d * 0.22, 0.95)
+        let arch: f32 = sin_f32(t * PI) * min_f32(0.28 + d * 0.08, 0.72)
         let slot: u64 = alloc_dyn_slot(mut state)
-        p_pos[P_OFF_X + slot] = ox + dx * t + px_n * wave
-        p_pos[P_OFF_Y + slot] = max_f32(0.14, oy * (1.0 - t * 0.65) + arch)
-        p_pos[P_OFF_Z + slot] = oz + dz * t + pz_n * wave
-        let pull_s: f32 = 6.2 + t * 7.5
-        p_vel[P_OFF_X + slot] = (dx / d) * pull_s + px_n * 1.8
-        p_vel[P_OFF_Y + slot] = 0.2 - t * 1.6
-        p_vel[P_OFF_Z + slot] = (dz / d) * pull_s + pz_n * 1.8
+        p_pos[P_OFF_X + slot] = ox + dx * t + px_n * spread + (state_rand(mut state) - 0.5) * 0.18
+        p_pos[P_OFF_Y + slot] = max_f32(0.16, oy * (1.0 - t * 0.78) + arch)
+        p_pos[P_OFF_Z + slot] = oz + dz * t + pz_n * spread + (state_rand(mut state) - 0.5) * 0.18
+        let pull_s: f32 = 8.4 + t * 8.5
+        p_vel[P_OFF_X + slot] = (dx / d) * pull_s + px_n * 2.8
+        p_vel[P_OFF_Y + slot] = -0.2 - t * 1.8
+        p_vel[P_OFF_Z + slot] = (dz / d) * pull_s + pz_n * 2.8
         p_col[slot] = pack_rgba(255, 20, 36)
-        // Slender tapering arterial whip (never a chunky sausage tube!)
-        let r_scale: u32 = (112.0 - t * 44.0).to_u32()
-        p_meta[slot] = pack_meta(PK_BLOOD_STREAM, r_scale, 42 + (i.to_u32() & 11), PF_ORGANIC)
+        let r_scale: u32 = (94.0 - t * 42.0).to_u32()
+        p_meta[slot] = pack_meta(PK_BLOOD_STREAM, r_scale, 30 + (i.to_u32() & 7), PF_ORGANIC)
+        let _ = phase_off
         i += 1
     }
 }
@@ -1169,11 +1175,11 @@ pub fn step_sim(
                 let bj: u64 = vis_ids[b_idx] * CROWD_STRIDE
                 let dx: f32 = xi - crowd[bj + CF_X]
                 let dz: f32 = zi - crowd[bj + CF_Z]
-                if abs_f32(dx) < 1.12 && abs_f32(dz) < 1.12 {
+                if abs_f32(dx) < 1.48 && abs_f32(dz) < 1.48 {
                     let d2: f32 = dx * dx + dz * dz
-                    if d2 < 1.12 * 1.12 {
+                    if d2 < 1.48 * 1.48 {
                         let d: f32 = sqrt_f32(d2) + 0.001
-                        let push: f32 = (1.12 - d) * 0.50
+                        let push: f32 = (1.48 - d) * 0.52
                         let nx: f32 = if d > 0.01 { dx / d } else { 1.0 }
                         let nz: f32 = if d > 0.01 { dz / d } else { 0.0 }
                         xi += nx * push; zi += nz * push
@@ -1470,8 +1476,8 @@ pub fn step_sim(
                     }
                     // Clean stylized pale concrete dust puffs so skyscraper collapse feels architectural, not just plastic blocks!
                     spawn_debris(mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, ox + dir_x * rad * 0.3, bh * 0.55, oz + dir_z * rad * 0.3, rad * 0.45, pack_rgba(226, 222, 214), pack_rgba(196, 202, 210), 10)
-                    let stream_segs: u64 = if kind >= BK_MIDRISE { 8 } else { 14 }
-                    spawn_blood_stream_chain(mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, mut blood_grid, ox + dir_x * rad * 0.35, bh * 0.45, oz + dir_z * rad * 0.35, hx, hz, hr, stream_segs, 2.2 + rad * 0.10, 0.55, true)
+                    let stream_segs: u64 = if kind >= BK_MIDRISE { 11 } else { 14 }
+                    spawn_blood_stream_chain(mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, mut blood_grid, ox + dir_x * rad * 0.55, bh * 0.38, oz + dir_z * rad * 0.55, hx, hz, hr, stream_segs, 2.2 + rad * 0.08, 0.55, true)
                     trigger_destruction_slowmo(mut state, 0.32, 0.16, 0.45, 0.38)
                     state[ST_SHAKE_MAG] = max_f32(state[ST_SHAKE_MAG], 1.85)
                 }
@@ -1489,8 +1495,8 @@ pub fn step_sim(
                         clamp_f32(bw * 0.15, 1.1, 2.2), clamp_f32(bh * 0.08, 0.80, 1.6), clamp_f32(bd * 0.14, 0.9, 2.0),
                         c1, brick_c, 165, false,
                     )
-                    if (frame_u % (if kind >= BK_MIDRISE { 44 } else { 20 })) == 0 {
-                        spawn_blood_stream_chain(mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, mut blood_grid, sx_w, remain_h * 0.58, sz_w, hx, hz, hr, 6, 1.5, 0.42, true)
+                    if (frame_u % (if kind >= BK_MIDRISE { 18 } else { 12 })) == 0 {
+                        spawn_blood_stream_chain(mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, mut blood_grid, ox + dir_x * rad * 0.62, remain_h * 0.48, oz + dir_z * rad * 0.62, hx, hz, hr, 10, 1.6, 0.45, true)
                     }
                 }
 
@@ -1644,10 +1650,10 @@ pub fn step_sim(
             let ny: f32 = py + vy * sdt
             let life: u32 = meta_life(m)
             if ny <= 0.14 {
-                // Compact directional splatter onto ground grid (no 45%-screen blood lakes, zero rolling balls!)
+                // Compact directional splatter onto ground grid (zero rolling balls!)
                 splat_blood_grid(mut blood_grid, px, pz, 0.22)
                 p_meta[i] = 0
-            } else if d < hr * 0.72 || life <= 1 {
+            } else if d < hr * 0.72 || d > hr * 2.55 + 3.5 || life <= 1 {
                 p_meta[i] = 0
             } else {
                 p_pos[P_OFF_X + i] = px + vx * sdt
