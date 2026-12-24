@@ -304,7 +304,7 @@ pub fn steer_crowd_around_obstacles(
             let px: f32 = props[b + PF_X]
             let pz: f32 = props[b + PF_Z]
             let kind: u32 = props[b + PF_KIND].to_u32()
-            let prad: f32 = if kind == PRK_BENCH { props[b + PF_RADIUS] + 1.15 } else if kind == PRK_CAFE || kind == PRK_CART { props[b + PF_RADIUS] + 0.55 } else { props[b + PF_RADIUS] }
+            let prad: f32 = if kind == PRK_BENCH { props[b + PF_RADIUS] + 1.15 } else if kind == PRK_CAFE || kind == PRK_CART { props[b + PF_RADIUS] + 0.88 } else { props[b + PF_RADIUS] }
             let avoid_r: f32 = prad + 1.55
             let dx: f32 = ox - px
             let dz: f32 = oz - pz
@@ -404,8 +404,8 @@ pub fn resolve_crowd_obstacles(
                 let (nxp, nzp, _, _, hit) = push_out_circle(x, z, agent_r + 0.16, px, pz, 0.52)
                 if hit { x = nxp; z = nzp }
             } else if kind == PRK_CAFE || kind == PRK_CART {
-                let prad: f32 = props[b + PF_RADIUS] + 0.45
-                let (nxp, nzp, _, _, hit) = push_out_circle(x, z, agent_r + 0.14, px, pz, prad)
+                let prad: f32 = props[b + PF_RADIUS] + 0.78
+                let (nxp, nzp, _, _, hit) = push_out_circle(x, z, agent_r + 0.18, px, pz, prad)
                 if hit { x = nxp; z = nzp }
             } else {
                 let prad: f32 = props[b + PF_RADIUS]

@@ -167,9 +167,9 @@ priv fn splat_blood_grid(mut blood_grid: [f32], wx: f32, wz: f32, amount: f32) {
     if gx < 2 || gx >= (BLOOD_W.to_i32() - 2) || gz < 2 || gz >= (BLOOD_H.to_i32() - 2) {
         return
     }
-    // Compact single-cell directional splatter deposition (keeps park & street floors crisply readable!)
+    // Compact directional splatter deposition (lush wet cherry grass splatters in park, crisp grounded streaks in city!)
     let idx_c: u64 = gz.to_u64() * BLOOD_W + gx.to_u64()
-    blood_grid[idx_c] = clamp_f32(blood_grid[idx_c] + amount * 0.14, 0.0, 0.98)
+    blood_grid[idx_c] = clamp_f32(blood_grid[idx_c] + amount * 0.22, 0.0, 0.98)
 }
 
 /// Emit a dense hydrodynamic fluid jet of cohesive metaball particles curving from (ox,oy,oz) toward the black hole!
@@ -204,10 +204,10 @@ priv fn spawn_blood_stream_chain(
     let perp_z: f32 = dir_x
     let n_gen: noise.Noise = noise.Noise { seed: std.f32.to_bits(state[ST_NOISE_SEED]) }
     let elapsed: f32 = state[ST_ELAPSED]
-    // Organic fluid jet with tapered width & varied lateral spray (ZERO uniform cartoon worms or straight bead necklaces!)
-    if d > hr * 2.45 + 3.0 { return }
-    let count: u64 = clamp_f32((segs * 2 + 8).to_f32(), 18.0, 34.0).to_u64()
-    let span: f32 = min_f32(d * 0.92, max_f32(1.4, hr * 1.40 + 1.8))
+    // Organic fluid jet tightly anchored to actual victims/collapsing structures (ZERO bloated radial octopus tentacles!)
+    if d > hr * 1.75 + 2.4 { return }
+    let count: u64 = clamp_f32((segs * 2 + 8).to_f32(), 16.0, 30.0).to_u64()
+    let span: f32 = min_f32(d * 0.90, max_f32(1.4, hr * 1.15 + 1.8))
 
     let i: u64 = 0
     while i < count {
@@ -744,6 +744,49 @@ pub fn step_sim(
             }
             ci += 1
         }
+        // Keep title-screen parkgoers & geese cleanly separated (zero overlapping limbs on Shot 1!)
+        let t_ids: [u64; 192] = [0; 192]
+        let t_n: u64 = 0
+        let tsi: u64 = 0
+        while tsi < cr_cnt && t_n < 192 {
+            let bi: u64 = tsi * CROWD_STRIDE
+            if abs_f32(crowd[bi + CF_X]) < 28.0 && abs_f32(crowd[bi + CF_Z]) < 28.0 {
+                t_ids[t_n] = tsi
+                t_n += 1
+            }
+            tsi += 1
+        }
+        let ta: u64 = 0
+        while ta < t_n {
+            let bi: u64 = t_ids[ta] * CROWD_STRIDE
+            let xi: f32 = crowd[bi + CF_X]
+            let zi: f32 = crowd[bi + CF_Z]
+            let tb: u64 = ta + 1
+            while tb < t_n {
+                let bj: u64 = t_ids[tb] * CROWD_STRIDE
+                let dx: f32 = xi - crowd[bj + CF_X]
+                let dz: f32 = zi - crowd[bj + CF_Z]
+                if abs_f32(dx) < 1.50 && abs_f32(dz) < 1.50 {
+                    let d2: f32 = dx * dx + dz * dz
+                    if d2 < 1.50 * 1.50 {
+                        let d: f32 = sqrt_f32(d2) + 0.001
+                        let push: f32 = (1.50 - d) * 0.52
+                        let nx: f32 = if d > 0.01 { dx / d } else { 1.0 }
+                        let nz: f32 = if d > 0.01 { dz / d } else { 0.0 }
+                        xi += nx * push; zi += nz * push
+                        crowd[bj + CF_X] = crowd[bj + CF_X] - nx * push
+                        crowd[bj + CF_Z] = crowd[bj + CF_Z] - nz * push
+                    }
+                }
+                tb += 1
+            }
+            let ki: u32 = crowd[bi + CF_KIND].to_u32()
+            let ari: f32 = if ki == CK_PED { 0.56 } else { 0.42 }
+            let (fx, fz) = resolve_crowd_obstacles(xi, zi, ari, bldgs, bl_cnt, vehs, vh_cnt, props, pr_cnt)
+            crowd[bi + CF_X] = fx
+            crowd[bi + CF_Z] = fz
+            ta += 1
+        }
         if (input_mask & IN_START) != 0 {
             state[ST_PHASE] = PHASE_PLAY.to_f32()
             state[ST_ELAPSED] = 0.0
@@ -1273,9 +1316,13 @@ pub fn step_sim(
                     dir_x * 5.2 + tang_x * 2.0, 6.2, dir_z * 5.2 + tang_z * 2.0,
                     0.75, 0.08, 0.55, pack_rgba(156, 226, 250), pack_rgba(218, 244, 255), 170, false,
                 )
-                // Passenger torn out in arterial blood streams!
-                spawn_blood_stream_chain(mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, mut blood_grid, ox, oy + 1.3, oz, hx, hz, hr, 14, 2.0, 0.70, true)
-                spawn_blood_stream_chain(mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, mut blood_grid, ox, oy + 1.2, oz, hx, hz, hr, 12, 1.7, -0.70, true)
+                // Passenger torn out in sharp arterial spray + extra flying car door & glass shards (cars read as mechanical wreckage, not meat!)
+                spawn_chunk(
+                    mut state, mut chunks, CHK_CAR_PART,
+                    ox + tang_x * 0.9, oy + 1.05, oz + tang_z * 0.9, dir_x * 4.2 + tang_x * 3.1, 6.1, dir_z * 4.2 + tang_z * 3.1,
+                    0.92, 0.50, 0.14, col, pack_rgba(196, 206, 218), 195, false,
+                )
+                spawn_blood_stream_chain(mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, mut blood_grid, ox, oy + 1.3, oz, hx, hz, hr, 9, 1.7, 0.65, true)
                 spawn_chunk(mut state, mut chunks, CHK_TORSO, ox, oy + 1.4, oz, dir_x * 5.2, 6.4, dir_z * 5.2, 0.28, 0.32, 0.24, pack_rgba(224, 98, 86), pack_rgba(186, 12, 24), 190, true)
                 state[ST_SCORE] = state[ST_SCORE] + 120.0 * max_f32(1.0, state[ST_MULT])
                 state[ST_SHAKE_MAG] = max_f32(state[ST_SHAKE_MAG], 0.75)
@@ -1286,18 +1333,18 @@ pub fn step_sim(
                     mut state, mut chunks, CHK_CAR_PART,
                     ox - dir_x * 1.1, oy + 0.95, oz - dir_z * 1.1,
                     dir_x * 4.5 - tang_x * 3.8, 6.2, dir_z * 4.5 - tang_z * 3.8,
-                    1.18, 0.12, 0.88, col, pack_rgba(196, 206, 218), 200, true,
+                    1.18, 0.12, 0.88, col, pack_rgba(196, 206, 218), 200, false,
                 )
-                spawn_blood_stream_chain(mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, mut blood_grid, ox, oy + 1.1, oz, hx, hz, hr, 12, 1.7, 0.35, true)
+                spawn_blood_stream_chain(mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, mut blood_grid, ox, oy + 1.1, oz, hx, hz, hr, 8, 1.4, 0.35, true)
             }
-            if ((frame_u + vi2.to_u32()) % 18) == 0 && new_t > 0.35 {
-                spawn_blood_stream_chain(mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, mut blood_grid, ox, oy + 1.0, oz, hx, hz, hr, 10, 1.5, 0.55, false)
+            if ((frame_u + vi2.to_u32()) % 24) == 0 && new_t > 0.42 {
+                spawn_blood_stream_chain(mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, mut blood_grid, ox, oy + 1.0, oz, hx, hz, hr, 7, 1.2, 0.50, false)
             }
             if (new_t >= 0.92 && d < hr * 1.05) || (new_t >= 0.75 && d < hr * 0.55) {
                 vehs[b + VF_STATE] = ES_SWALLOWED.to_f32()
                 record_swallow(mut state, mut swallow_log, 4, col, rad, 0.080, if kind == VK_BUS { 5.0 } else { 4.0 })
-                spawn_blood_and_foam(mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, mut blood_grid, ox, 1.2, oz, rad, 84, 0)
-                spawn_intestine_rope(mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, ox, 1.2, oz, hx, hz, 16, elapsed * 6.0)
+                spawn_blood_and_foam(mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, mut blood_grid, ox, 1.2, oz, rad, 24, 0)
+                spawn_intestine_rope(mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, ox, 1.2, oz, hx, hz, 10, elapsed * 6.0)
                 if kind == VK_BUS { trigger_destruction_slowmo(mut state, 0.30, 0.20, 0.48, 0.42) }
             }
         }
@@ -1425,10 +1472,10 @@ pub fn step_sim(
                     state[ST_SLOWMO] = 0.0
                     push_audio_event(mut state, EV_PLANET, 0.5, 1.0, 10.0)
                 }
-            } else if rad < hr * 0.94 && d < (if kind >= BK_MIDRISE { hr * 2.25 } else { hr * 3.6 }) {
+            } else if rad < hr * 0.94 && d < (if kind >= BK_MIDRISE { hr * 1.95 } else { hr * 3.4 }) {
                 bldgs[b + BF_STATE] = ES_PULLING.to_f32()
                 let old_t: f32 = bldgs[b + BF_SWALLOW_T]
-                let new_t: f32 = min_f32(old_t + sdt * 0.52, 1.0)
+                let new_t: f32 = min_f32(old_t + sdt * (if kind >= BK_MIDRISE { 0.62 } else { 0.56 }), 1.0)
                 bldgs[b + BF_SWALLOW_T] = new_t
 
                 let inv_d: f32 = 1.0 / d
@@ -1478,29 +1525,38 @@ pub fn step_sim(
                         )
                         ri += 1
                     }
-                    // Billowing pale concrete demolition dust clouds around shearing houses & skyscrapers!
-                    spawn_debris(mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, ox + dir_x * rad * 0.35, bh * 0.48, oz + dir_z * rad * 0.35, rad * 0.50, pack_rgba(232, 228, 220), pack_rgba(202, 206, 214), 18)
-                    let stream_segs: u64 = if kind >= BK_MIDRISE { 11 } else { 14 }
-                    spawn_blood_stream_chain(mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, mut blood_grid, ox + dir_x * rad * 0.55, bh * 0.38, oz + dir_z * rad * 0.55, hx, hz, hr, stream_segs, 2.2 + rad * 0.08, 0.55, true)
+                    // Crisp billowing concrete demolition dust clouds strictly around fracturing building bases!
+                    spawn_debris(mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, ox + dir_x * rad * 0.45, bh * 0.26, oz + dir_z * rad * 0.45, min_f32(rad * 0.42, 4.5), pack_rgba(236, 230, 218), pack_rgba(206, 204, 198), 22)
+                    // Extra glass window & concrete floor-slab cascade for skyscrapers!
+                    if kind >= BK_MIDRISE {
+                        spawn_chunk(
+                            mut state, mut chunks, CHK_GLASS,
+                            ox + dir_x * rad * 0.55, bh * 0.52, oz + dir_z * rad * 0.55,
+                            dir_x * 9.2 + tang_x * 2.6, 5.4, dir_z * 9.2 + tang_z * 2.6,
+                            1.35, 0.16, 1.10, pack_rgba(156, 228, 252), c2, 185, false,
+                        )
+                    }
+                    let stream_segs: u64 = if kind >= BK_MIDRISE { 9 } else { 11 }
+                    spawn_blood_stream_chain(mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, mut blood_grid, ox + dir_x * rad * 0.60, bh * 0.22, oz + dir_z * rad * 0.60, hx, hz, hr, stream_segs, 1.6 + rad * 0.05, 0.45, true)
                     trigger_destruction_slowmo(mut state, 0.32, 0.16, 0.45, 0.38)
                     state[ST_SHAKE_MAG] = max_f32(state[ST_SHAKE_MAG], 1.85)
                 }
                 // Continuous floor-by-floor chunky 3D wall slab shearing tightly bound to actively collapsing tower!
-                if new_t > 0.22 && new_t < 0.92 && ((frame_u + bi.to_u32()) % 9) == 0 {
-                    let remain_h: f32 = bh * clamp_f32(1.0 - max_f32(0.0, new_t - 0.14) * 0.86, 0.18, 1.0)
-                    let sx_w: f32 = ox + dir_x * rad * 0.42 + (state_rand(mut state) - 0.5) * bw * 0.40
-                    let sz_w: f32 = oz + dir_z * rad * 0.42 + (state_rand(mut state) - 0.5) * bd * 0.40
+                if new_t > 0.16 && new_t < 0.92 && ((frame_u + bi.to_u32()) % (if kind >= BK_MIDRISE { 6 } else { 9 })) == 0 {
+                    let remain_h: f32 = bh * clamp_f32(1.0 - max_f32(0.0, new_t - 0.12) * 0.84, 0.18, 1.0)
+                    let sx_w: f32 = ox + dir_x * rad * 0.48 + (state_rand(mut state) - 0.5) * bw * 0.40
+                    let sz_w: f32 = oz + dir_z * rad * 0.48 + (state_rand(mut state) - 0.5) * bd * 0.40
                     spawn_chunk(
                         mut state, mut chunks, CHK_WALL,
-                        sx_w, remain_h * 0.78, sz_w,
-                        dir_x * (8.5 + hr * 0.65) + tang_x * state_rand_range(mut state, -1.8, 1.8),
-                        4.2 + state_rand(mut state) * 3.0,
-                        dir_z * (8.5 + hr * 0.65) + tang_z * state_rand_range(mut state, -1.8, 1.8),
-                        clamp_f32(bw * 0.15, 1.1, 2.2), clamp_f32(bh * 0.08, 0.80, 1.6), clamp_f32(bd * 0.14, 0.9, 2.0),
+                        sx_w, remain_h * 0.72, sz_w,
+                        dir_x * (9.2 + hr * 0.72) + tang_x * state_rand_range(mut state, -1.8, 1.8),
+                        4.5 + state_rand(mut state) * 3.0,
+                        dir_z * (9.2 + hr * 0.72) + tang_z * state_rand_range(mut state, -1.8, 1.8),
+                        clamp_f32(bw * 0.17, 1.2, 2.5), clamp_f32(bh * 0.08, 0.85, 1.8), clamp_f32(bd * 0.15, 1.0, 2.2),
                         c1, brick_c, 165, false,
                     )
-                    if (frame_u % (if kind >= BK_MIDRISE { 18 } else { 12 })) == 0 {
-                        spawn_blood_stream_chain(mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, mut blood_grid, ox + dir_x * rad * 0.62, remain_h * 0.48, oz + dir_z * rad * 0.62, hx, hz, hr, 10, 1.6, 0.45, true)
+                    if (frame_u % (if kind >= BK_MIDRISE { 22 } else { 15 })) == 0 {
+                        spawn_blood_stream_chain(mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, mut blood_grid, ox + dir_x * rad * 0.66, remain_h * 0.28, oz + dir_z * rad * 0.66, hx, hz, hr, 8, 1.3, 0.40, true)
                     }
                 }
 
@@ -1526,9 +1582,9 @@ pub fn step_sim(
                         )
                         fi += 1
                     }
-                    spawn_debris(mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, ox, 3.0, oz, rad * 0.55, pack_rgba(226, 222, 214), pack_rgba(196, 202, 210), 12)
-                    let final_b: u64 = if kind >= BK_MIDRISE { 16 } else { 44 }
-                    spawn_blood_and_foam(mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, mut blood_grid, ox, 3.0, oz, rad, final_b, 0)
+                    spawn_debris(mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, ox, 2.6, oz, min_f32(rad * 0.45, 4.5), pack_rgba(234, 228, 216), pack_rgba(202, 202, 198), 16)
+                    let final_b: u64 = if kind >= BK_MIDRISE { 10 } else { 18 }
+                    spawn_blood_and_foam(mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, mut blood_grid, ox, 2.4, oz, rad, final_b, 0)
                     trigger_destruction_slowmo(mut state, 0.24, 0.24, 0.55, 0.55)
                 }
             }
@@ -1650,14 +1706,14 @@ pub fn step_sim(
             let pull: f32 = (22.0 + hr * 5.6) / (0.45 + d * 0.18)
             let vx: f32 = p_vel[P_OFF_X + i] + (dx * inv_d * pull - dz * inv_d * pull * 0.52 + curl.x * 2.6) * sdt
             let vz: f32 = p_vel[P_OFF_Z + i] + (dz * inv_d * pull + dx * inv_d * pull * 0.52 + curl.z * 2.6) * sdt
-            let vy: f32 = p_vel[P_OFF_Y + i] + (-10.8 + curl.y * 1.8) * sdt
+            let vy: f32 = p_vel[P_OFF_Y + i] + (if d < hr * 0.96 { -28.0 } else { -10.8 + curl.y * 1.8 }) * sdt
             let ny: f32 = py + vy * sdt
             let life: u32 = meta_life(m)
-            if ny <= 0.14 {
+            if d >= hr * 0.96 && ny <= 0.14 {
                 // Compact directional splatter onto ground grid (zero rolling balls!)
-                splat_blood_grid(mut blood_grid, px, pz, 0.22)
+                splat_blood_grid(mut blood_grid, px, pz, 0.20)
                 p_meta[i] = 0
-            } else if d < hr * 0.78 || d > hr * 2.55 + 3.5 || life <= 1 {
+            } else if d < hr * 0.72 || ny < -hr * 0.55 || d > hr * 1.72 + 2.8 || life <= 1 {
                 p_meta[i] = 0
             } else {
                 p_pos[P_OFF_X + i] = px + vx * sdt
@@ -1689,7 +1745,8 @@ pub fn step_sim(
             p_pos[P_OFF_X + i] = px + vx * sdt; p_pos[P_OFF_Y + i] = ny; p_pos[P_OFF_Z + i] = pz + vz * sdt
             p_vel[P_OFF_X + i] = vx * 0.96; p_vel[P_OFF_Y + i] = vy; p_vel[P_OFF_Z + i] = vz * 0.96
             let life: u32 = meta_life(m)
-            if d < hr * 0.70 || life <= 1 { p_meta[i] = 0 } else { p_meta[i] = set_meta_life(m, life - 1) }
+            let far_d: bool = mk == PK_DEBRIS && d > hr * 1.48 + 3.2
+            if d < hr * 0.70 || far_d || life <= 1 { p_meta[i] = 0 } else { p_meta[i] = set_meta_life(m, life - 1) }
         } else if mk == PK_ACCRETION {
             let r_mul: f32 = p_vel[P_OFF_X + i]
             let ang: f32 = p_vel[P_OFF_Y + i] + p_vel[P_OFF_Z + i] * sdt

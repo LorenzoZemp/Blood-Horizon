@@ -28,11 +28,11 @@ pub fn warp_spaghetti(
     let sn: f32 = sin_f32(swirl)
     let rx: f32 = dx * cs - dz * sn
     let rz: f32 = dx * sn + dz * cs
-    // Lean top vertices dramatically while preserving solid 3D architectural thickness (no paper-thin shells!)
-    let h_lean: f32 = clamp_f32(1.0 + max_f32(0.0, wy) * 0.032 * spag, 1.0, 1.75)
-    let nx: f32 = wx + rx * pull_t * 0.52 * h_lean
-    let nz: f32 = wz + rz * pull_t * 0.52 * h_lean
-    let ny: f32 = wy * (1.0 - pull_t * 0.24) - pull_t * pull_t * (1.4 + hr * 0.18)
+    // Lean top vertices dramatically into the chasm while preserving solid 3D architectural thickness!
+    let h_lean: f32 = clamp_f32(1.0 + max_f32(0.0, wy) * 0.068 * spag, 1.0, 2.65)
+    let nx: f32 = wx + rx * pull_t * 0.62 * h_lean
+    let nz: f32 = wz + rz * pull_t * 0.62 * h_lean
+    let ny: f32 = wy * (1.0 - pull_t * 0.20) - pull_t * pull_t * (1.8 + hr * 0.26)
     let _ = inv_d
     (nx, ny, nz)
 }
