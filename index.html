@@ -30,17 +30,11 @@
   <script>
   (async () => {
     const FB_W = 960, FB_H = 540, FB_PIXELS = FB_W * FB_H;
-    const MAX_PARTICLES = 1_000_000;
-    const MAX_CROWD = 4096, CROWD_STRIDE = 12;
-    const MAX_VEHICLES = 768, VEH_STRIDE = 16;
-    const MAX_BUILDINGS = 1024, BLDG_STRIDE = 16;
-    const MAX_PROPS = 1536, PROP_STRIDE = 12;
-    const MAX_CHUNKS = 768, CHUNK_STRIDE = 16;
-    const BLOOD_N = 192 * 192;
-    const SWALLOW_LOG_MAX = 512;
-    const PILE_BINS = 960;
+    const F_MEM_LEN = 6_667_072;
+    const U_MEM_LEN = 3_037_312;
+    const OFF_PCM = 1280;
+    const OFF_FB = 518_400;
     const STATE_LEN = 256;
-    const AUDIO_STATE_LEN = 1024;
     const AUDIO_CHUNK = 1024;
 
     const IN_LEFT = 1, IN_RIGHT = 2, IN_UP = 4, IN_DOWN = 8;
@@ -49,7 +43,6 @@
 
     const canvas = document.getElementById('c');
     const ctx = canvas.getContext('2d', { alpha: false });
-    const imgData = ctx.createImageData(FB_W, FB_H);
 
     // Load freestanding Blood WASM module
     const res = await fetch('game.wasm');
@@ -65,45 +58,25 @@
       return p;
     };
 
-    const pState = alloc(STATE_LEN * 4);
-    const pPos = alloc(MAX_PARTICLES * 3 * 4);
-    const pVel = alloc(MAX_PARTICLES * 3 * 4);
-    const pCol = alloc(MAX_PARTICLES * 4);
-    const pMeta = alloc(MAX_PARTICLES * 4);
-    const pCrowd = alloc(MAX_CROWD * CROWD_STRIDE * 4);
-    const pVeh = alloc(MAX_VEHICLES * VEH_STRIDE * 4);
-    const pBldg = alloc(MAX_BUILDINGS * BLDG_STRIDE * 4);
-    const pProps = alloc(MAX_PROPS * PROP_STRIDE * 4);
-    const pChunks = alloc(MAX_CHUNKS * CHUNK_STRIDE * 4);
-    const pBlood = alloc(BLOOD_N * 4);
-    const pLog = alloc(SWALLOW_LOG_MAX * 4);
-    const pPile = alloc(PILE_BINS * 4);
-    const pFbRaw = alloc(FB_PIXELS * 4);
-    const pFb = alloc(FB_PIXELS * 4);
-    const pZbuf = alloc(FB_PIXELS * 4);
-    const pAuState = alloc(AUDIO_STATE_LEN * 4);
-    const pPcm = alloc(AUDIO_CHUNK * 4);
+    const pF = alloc(F_MEM_LEN * 4);
+    const pU = alloc(U_MEM_LEN * 4);
+    const pState = pF;
+    const pPcm = pF + OFF_PCM * 4;
+    const pFb = pU + OFF_FB * 4;
 
-    const memU8 = () => new Uint8Array(e.memory.buffer);
+    let cachedBuf = null;
+    let imgData = null;
+    const getImgData = () => {
+      if (cachedBuf !== e.memory.buffer) {
+        cachedBuf = e.memory.buffer;
+        imgData = new ImageData(new Uint8ClampedArray(cachedBuf, pFb, FB_PIXELS * 4), FB_W, FB_H);
+      }
+      return imgData;
+    };
     const memF32 = (ptr, len) => new Float32Array(e.memory.buffer, ptr, len);
 
     const initGame = (seed = (Date.now() & 0x7fffffff) | 1) => {
-      e.bh_init(
-        pState, STATE_LEN,
-        pPos, MAX_PARTICLES * 3,
-        pVel, MAX_PARTICLES * 3,
-        pCol, MAX_PARTICLES,
-        pMeta, MAX_PARTICLES,
-        pCrowd, MAX_CROWD * CROWD_STRIDE,
-        pVeh, MAX_VEHICLES * VEH_STRIDE,
-        pBldg, MAX_BUILDINGS * BLDG_STRIDE,
-        pProps, MAX_PROPS * PROP_STRIDE,
-        pChunks, MAX_CHUNKS * CHUNK_STRIDE,
-        pBlood, BLOOD_N,
-        pAuState, AUDIO_STATE_LEN,
-        seed >>> 0,
-        wasmKB
-      );
+      e.bh_init(pF, F_MEM_LEN, pU, U_MEM_LEN, seed >>> 0, wasmKB);
     };
     initGame();
 
@@ -119,7 +92,7 @@
       const node = audioCtx.createScriptProcessor(AUDIO_CHUNK, 0, 1);
       node.onaudioprocess = (ev) => {
         const out = ev.outputBuffer.getChannelData(0);
-        e.bh_audio(pState, STATE_LEN, pAuState, AUDIO_STATE_LEN, pPcm, out.length);
+        e.bh_audio(pF, F_MEM_LEN, out.length);
         out.set(memF32(pPcm, out.length));
       };
       node.connect(audioCtx.destination);
@@ -198,28 +171,9 @@
 
       memF32(pState, STATE_LEN)[53] = fpsSmooth;
 
-      e.bh_tick(
-        pState, STATE_LEN,
-        pPos, MAX_PARTICLES * 3,
-        pVel, MAX_PARTICLES * 3,
-        pCol, MAX_PARTICLES,
-        pMeta, MAX_PARTICLES,
-        pCrowd, MAX_CROWD * CROWD_STRIDE,
-        pVeh, MAX_VEHICLES * VEH_STRIDE,
-        pBldg, MAX_BUILDINGS * BLDG_STRIDE,
-        pProps, MAX_PROPS * PROP_STRIDE,
-        pChunks, MAX_CHUNKS * CHUNK_STRIDE,
-        pBlood, BLOOD_N,
-        pLog, SWALLOW_LOG_MAX,
-        pPile, PILE_BINS,
-        pFbRaw, FB_PIXELS,
-        pFb, FB_PIXELS,
-        pZbuf, FB_PIXELS,
-        mask, dragX, dragY, dt
-      );
+      e.bh_tick(pF, F_MEM_LEN, pU, U_MEM_LEN, mask, dragX, dragY, dt);
 
-      imgData.data.set(memU8().subarray(pFb, pFb + FB_PIXELS * 4));
-      ctx.putImageData(imgData, 0, 0);
+      ctx.putImageData(getImgData(), 0, 0);
       requestAnimationFrame(frame);
     };
     requestAnimationFrame(frame);

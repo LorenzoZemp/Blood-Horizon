@@ -1,47 +1,17 @@
 namespace blood_horizon
 
+@overflow(wrap)
 priv fn road_coord(idx: u32) -> f32 {
-    match idx {
-        0 => -352.0,
-        1 => -308.0,
-        2 => -264.0,
-        3 => -220.0,
-        4 => -176.0,
-        5 => -132.0,
-        6 => -88.0,
-        7 => -44.0,
-        8 => 44.0,
-        9 => 88.0,
-        10 => 132.0,
-        11 => 176.0,
-        12 => 220.0,
-        13 => 264.0,
-        14 => 308.0,
-        _ => 352.0,
-    }
+    if idx < 8 { -352.0 + idx.to_f32() * 44.0 } else { 44.0 + (idx - 8).to_f32() * 44.0 }
 }
 
+@overflow(wrap)
 priv fn block_coord(idx: u32) -> f32 {
-    match idx {
-        0 => -330.0,
-        1 => -286.0,
-        2 => -242.0,
-        3 => -198.0,
-        4 => -154.0,
-        5 => -110.0,
-        6 => -66.0,
-        7 => 0.0,
-        8 => 66.0,
-        9 => 110.0,
-        10 => 154.0,
-        11 => 198.0,
-        12 => 242.0,
-        13 => 286.0,
-        _ => 330.0,
-    }
+    if idx < 7 { -330.0 + idx.to_f32() * 44.0 } else if idx == 7 { 0.0 } else { 66.0 + (idx - 8).to_f32() * 44.0 }
 }
 
 /// Nudge a coordinate along a sidewalk clear of perpendicular asphalt intersection boxes!
+@overflow(wrap)
 priv fn clear_intersection_1d(v: f32) -> f32 {
     let i: u32 = 0
     while i < 16 {
@@ -55,42 +25,89 @@ priv fn clear_intersection_1d(v: f32) -> f32 {
     clamp_f32(v, -346.0, 346.0)
 }
 
-// Warm storybook pastel sweater palette inspired by Donut County & Untitled Goose Game
-priv fn palette_shirt(idx: u32) -> u32 {
-    match (idx % 10) {
-        0 => pack_rgba(224, 98, 86),   // dusty coral
-        1 => pack_rgba(242, 198, 88),  // butter yellow
-        2 => pack_rgba(92, 162, 208),  // powder blue
-        3 => pack_rgba(116, 178, 128), // sage green
-        4 => pack_rgba(224, 146, 168), // soft rose
-        5 => pack_rgba(218, 134, 78),  // warm ochre
-        6 => pack_rgba(154, 132, 188), // muted lavender
-        7 => pack_rgba(244, 234, 214), // warm cream
-        8 => pack_rgba(88, 168, 162),  // dusty teal
-        _ => pack_rgba(176, 86, 102),  // berry plum
+// Packed RGB world palettes: 0..10 shirt, 10..17 wall, 17..22 dog, 22..26 awn, 26..30 roof, 30..34 roof2, 34..38 sky_w, 38..41 sky_win, 41..47 car, 47..65 yard, 65..70 veh_k, 70..74 mid_win
+const W_PAL: [u8; 222] = [
+    224, 98, 86, 242, 198, 88, 92, 162, 208, 116, 178, 128, 224, 146, 168, 218, 134, 78,
+    154, 132, 188, 244, 234, 214, 88, 168, 162, 176, 86, 102, 244, 212, 184, 246, 238, 218,
+    196, 222, 238, 202, 228, 204, 242, 204, 208, 248, 224, 162, 220, 208, 232, 218, 168, 92,
+    198, 134, 72, 128, 84, 52, 242, 234, 220, 68, 60, 56, 224, 76, 68, 82, 162, 212,
+    238, 188, 72, 98, 178, 118, 192, 92, 74, 96, 116, 138, 176, 108, 68, 86, 136, 118,
+    186, 86, 68, 92, 112, 136, 168, 102, 62, 84, 132, 112, 176, 196, 218, 224, 212, 198,
+    154, 174, 198, 206, 190, 216, 116, 222, 248, 255, 224, 134, 168, 242, 252, 226, 82, 74,
+    82, 168, 218, 104, 196, 132, 234, 146, 72, 242, 238, 230, 168, 132, 206, 104, 186, 98,
+    98, 178, 92, 112, 192, 98, 182, 124, 68, 104, 188, 96, 232, 42, 48, 255, 240, 172,
+    108, 190, 98, 102, 182, 96, 94, 174, 92, 108, 188, 98, 96, 176, 92, 78, 148, 212,
+    94, 176, 92, 102, 184, 96, 52, 58, 68, 228, 52, 52, 88, 162, 214,
+    248, 206, 62, 44, 52, 68, 242, 242, 238, 244, 192, 68, 218, 76, 72,
+    116, 222, 248, 128, 214, 244, 255, 224, 134, 252, 224, 146,
+]
+const VEH_KIND_T: [u8; 10] = [1, 2, 4, 3, 0, 0, 0, 0, 0, 0]
+
+// Data-driven yard/plaza props: (dx, dz, rad, h) in 0.1m units (i8!) + kind + col index in W_PAL
+// 0..9 inner, 9..15 outer, 15..18 midrise, 18..23 midtown, 23..27 skyline, 27..31 streetscape
+const YARD_F: [i8; 124] = [
+    0, 0, 12, 38,       -122, -5, 11, 34,    122, 5, 10, 32,
+    -52, -4, 12, 23,     52, 4, 10, 31,        0, 118, 8, 10,
+    -78, -114, 8, 10,    82, -114, 10, 32,  -118, -114, 4, 10,
+    -78, 56, 11, 36,     78, 56, 5, 36,     -115, -110, 10, 32,
+    115, 112, 12, 22,   -62, -115, 8, 10,     72, -115, 10, 31,
+    -112, 112, 11, 34,  112, -112, 11, 34,     0, 118, 9, 10,
+    -112, 108, 18, 52,  112, 108, 18, 50,   -112, -108, 17, 48,
+    112, -108, 16, 46,    0, 118, 16, 24,
+    -118, 118, 18, 54,  118, 118, 17, 50,   -118, -118, 17, 48,
+    118, -118, 5, 36,
+    72, 72, 5, 42,      -74, 74, 4, 10,      -76, -127, 13, 42,
+    76, 127, 12, 25,
+]
+const YARD_K: [u8; 31] = [
+    0, 0, 0, 5, 0, 1, 1, 0, 2,
+    0, 3, 0, 5, 1, 0,
+    0, 0, 1,
+    0, 0, 0, 0, 7,
+    0, 0, 0, 3,
+    6, 2, 0, 7,
+]
+const YARD_CI: [u8; 31] = [
+    47, 48, 49, 0, 47, 50, 50, 51, 52, 47, 53, 48, 0, 50, 54, 47, 48, 50,
+    55, 56, 57, 58, 59, 47, 60, 61, 53, 62, 63, 48, 64,
+]
+
+@overflow(wrap)
+priv fn add_yard_props(mut f: [f32], cur_in: u64, bcx: f32, bcz: f32, i0: u64, i1: u64, bx_i: u32, bz_i: u32) -> u64 {
+    let cur: u64 = cur_in
+    let i: u64 = i0
+    while i < i1 && i < 31 {
+        let o: u64 = i * 4
+        let k: u32 = YARD_K[i].to_u32()
+        let ci: u64 = YARD_CI[i].to_u64()
+        let col: u32 = if ci == 0 { palette_shirt(if i == 3 { bx_i * 7 + bz_i } else { bx_i + bz_i * 3 }) } else { rgb_at(W_PAL, ci) }
+        let rot: f32 = if k == PRK_TREE && i < 27 { (bx_i + bz_i + i.to_u32()).to_f32() } else { 0.0 }
+        let dz_p: f32 = if i == 29 { -18.0 } else if i == 30 { 16.0 } else { YARD_F[o + 1].to_f32() * 0.1 }
+        cur = add_prop(mut f, cur, bcx + YARD_F[o].to_f32() * 0.1, bcz + dz_p, YARD_F[o + 2].to_f32() * 0.1, YARD_F[o + 3].to_f32() * 0.1, k, col, rot)
+        i += 1
     }
+    cur
 }
 
-// Cozy warm pastel building wall palette
-priv fn palette_wall(idx: u32) -> u32 {
-    match (idx % 7) {
-        0 => pack_rgba(244, 212, 184), // warm peach
-        1 => pack_rgba(246, 238, 218), // cream stucco
-        2 => pack_rgba(196, 222, 238), // powder sky
-        3 => pack_rgba(202, 228, 204), // soft sage mint
-        4 => pack_rgba(242, 204, 208), // blush pink
-        5 => pack_rgba(248, 224, 162), // buttercream
-        _ => pack_rgba(220, 208, 232), // soft lavender
-    }
-}
+@overflow(wrap)
+priv fn palette_shirt(idx: u32) -> u32 { rgb_at(W_PAL, (idx % 10).to_u64()) }
 
-priv fn prop_overlaps_existing(props: [f32], cur_cnt: u64, x: f32, z: f32, rad: f32) -> bool {
+@overflow(wrap)
+priv fn palette_wall(idx: u32) -> u32 { rgb_at(W_PAL, 10 + (idx % 7).to_u64()) }
+
+@overflow(wrap)
+priv fn palette_dog(idx: u64) -> u32 { rgb_at(W_PAL, 17 + (idx % 5)) }
+
+@overflow(wrap)
+priv fn prop_overlaps_existing(f: [f32], cur_cnt: u64, x: f32, z: f32, rad: f32) -> bool {
+    if f.len() < OFF_BLOOD { return false }
     let i: u64 = 0
-    while i < cur_cnt {
-        let b: u64 = i * PROP_STRIDE
-        let ox: f32 = props[b + PF_X]
-        let oz: f32 = props[b + PF_Z]
-        let orad: f32 = props[b + PF_RADIUS]
+    let n: u64 = if cur_cnt > MAX_PROPS { MAX_PROPS } else { cur_cnt }
+    while i < n {
+        let b: u64 = OFF_PROP + i * PROP_STRIDE
+        let ox: f32 = f[b + PF_X]
+        let oz: f32 = f[b + PF_Z]
+        let orad: f32 = f[b + PF_RADIUS]
         let min_d: f32 = rad + orad + 1.25
         let dx: f32 = x - ox
         let dz: f32 = z - oz
@@ -102,141 +119,140 @@ priv fn prop_overlaps_existing(props: [f32], cur_cnt: u64, x: f32, z: f32, rad: 
     false
 }
 
-priv fn add_prop(
-    mut props: [f32],
-    idx: u64,
-    x: f32,
-    z: f32,
-    radius: f32,
-    height: f32,
-    kind: u32,
-    col: u32,
-    rot: f32,
-) -> u64 {
-    if idx >= MAX_PROPS { return idx }
-    if prop_overlaps_existing(props, idx, x, z, radius) {
-        return idx
-    }
-    let b: u64 = idx * PROP_STRIDE
-    props[b + PF_X] = x
-    props[b + PF_Y] = 0.0
-    props[b + PF_Z] = z
-    props[b + PF_RADIUS] = radius
-    props[b + PF_HEIGHT] = height
-    props[b + PF_KIND] = kind.to_f32()
-    props[b + PF_STATE] = ES_INTACT.to_f32()
-    props[b + PF_COLOR] = std.f32.from_bits(col)
-    props[b + PF_ROT] = rot
-    props[b + PF_SWALLOW_T] = 0.0
-    props[b + PF_VX] = 0.0
-    props[b + PF_VZ] = 0.0
+@overflow(wrap)
+priv fn add_prop(mut f: [f32], idx: u64, x: f32, z: f32, radius: f32, height: f32, kind: u32, col: u32, rot: f32) -> u64 {
+    if idx >= MAX_PROPS || f.len() < OFF_BLOOD { return idx }
+    if prop_overlaps_existing(f, idx, x, z, radius) { return idx }
+    if f.len() < OFF_BLOOD { return idx }
+    let b: u64 = OFF_PROP + idx * PROP_STRIDE
+    f[b + PF_X] = x
+    f[b + PF_Z] = z
+    f[b + PF_RADIUS] = radius
+    f[b + PF_HEIGHT] = height
+    f[b + PF_KIND] = kind.to_f32()
+    f[b + PF_COLOR] = std.f32.from_bits(col)
+    f[b + PF_ROT] = rot
     idx + 1
 }
 
-priv fn add_bldg(
-    mut bldgs: [f32],
-    idx: u64,
-    x: f32,
-    y: f32,
-    z: f32,
-    w: f32,
-    h: f32,
-    d: f32,
-    kind: u32,
-    col1: u32,
-    col2: u32,
-    seed: u32,
-) {
-    if idx >= MAX_BUILDINGS { return }
-    let b: u64 = idx * BLDG_STRIDE
-    bldgs[b + BF_X] = x
-    bldgs[b + BF_Y] = y
-    bldgs[b + BF_Z] = z
-    bldgs[b + BF_W] = w
-    bldgs[b + BF_H] = h
-    bldgs[b + BF_D] = d
-    bldgs[b + BF_KIND] = kind.to_f32()
-    bldgs[b + BF_STATE] = ES_INTACT.to_f32()
-    bldgs[b + BF_COL1] = std.f32.from_bits(col1)
-    bldgs[b + BF_COL2] = std.f32.from_bits(col2)
-    bldgs[b + BF_RADIUS] = max_f32(w, d) * 0.56
-    bldgs[b + BF_VX] = 0.0
-    bldgs[b + BF_VZ] = 0.0
-    bldgs[b + BF_ROT] = 0.0
-    bldgs[b + BF_SWALLOW_T] = 0.0
-    bldgs[b + BF_SEED] = std.f32.from_bits(seed)
+@overflow(wrap)
+priv fn add_bldg(mut f: [f32], idx: u64, x: f32, y: f32, z: f32, w: f32, h: f32, d: f32, kind: u32, col1: u32, col2: u32, seed: u32) {
+    if idx >= MAX_BUILDINGS || f.len() < OFF_PROP { return }
+    let b: u64 = OFF_BLDG + idx * BLDG_STRIDE
+    f[b + BF_X] = x
+    f[b + BF_Y] = y
+    f[b + BF_Z] = z
+    f[b + BF_W] = w
+    f[b + BF_H] = h
+    f[b + BF_D] = d
+    f[b + BF_KIND] = kind.to_f32()
+    f[b + BF_COL1] = std.f32.from_bits(col1)
+    f[b + BF_COL2] = std.f32.from_bits(col2)
+    f[b + BF_RADIUS] = max_f32(w, d) * 0.56
+    f[b + BF_SEED] = std.f32.from_bits(seed)
 }
 
-priv fn add_veh(
-    mut vehs: [f32],
-    idx: u64,
-    x: f32,
-    z: f32,
-    axis: u32,
-    lane: f32,
-    dir: f32,
-    speed: f32,
-    kind: u32,
-    col: u32,
-) {
-    if idx >= MAX_VEHICLES { return }
-    let b: u64 = idx * VEH_STRIDE
-    let rot: f32 = if axis == 0 {
-        if dir > 0.0 { 0.0 } else { PI }
-    } else {
-        if dir > 0.0 { HALF_PI } else { -HALF_PI }
-    }
-    let rad: f32 = match kind {
-        4 => 3.9,
-        3 => 2.7,
-        _ => 2.2,
-    }
-    vehs[b + VF_X] = x
-    vehs[b + VF_Y] = 0.0
-    vehs[b + VF_Z] = z
-    vehs[b + VF_VX] = 0.0
-    vehs[b + VF_VY] = 0.0
-    vehs[b + VF_VZ] = 0.0
-    vehs[b + VF_ROT] = rot
-    vehs[b + VF_SPEED] = speed
-    vehs[b + VF_KIND] = kind.to_f32()
-    vehs[b + VF_STATE] = ES_INTACT.to_f32()
-    vehs[b + VF_AXIS] = axis.to_f32()
-    vehs[b + VF_LANE] = lane
-    vehs[b + VF_DIR] = dir
-    vehs[b + VF_COLOR] = std.f32.from_bits(col)
-    vehs[b + VF_RADIUS] = rad
-    vehs[b + VF_SWALLOW_T] = 0.0
+@overflow(wrap)
+priv fn add_veh(mut f: [f32], idx: u64, x: f32, z: f32, axis: u32, lane: f32, dir: f32, speed: f32, kind: u32, col: u32) {
+    if idx >= MAX_VEHICLES || f.len() < OFF_BLDG { return }
+    let b: u64 = OFF_VEH + idx * VEH_STRIDE
+    let rot: f32 = if axis == 0 { if dir > 0.0 { 0.0 } else { PI } } else { if dir > 0.0 { HALF_PI } else { -HALF_PI } }
+    let rad: f32 = if kind == 4 { 3.9 } else if kind == 3 { 2.7 } else { 2.2 }
+    f[b + VF_X] = x
+    f[b + VF_Z] = z
+    f[b + VF_ROT] = rot
+    f[b + VF_SPEED] = speed
+    f[b + VF_KIND] = kind.to_f32()
+    f[b + VF_AXIS] = axis.to_f32()
+    f[b + VF_LANE] = lane
+    f[b + VF_DIR] = dir
+    f[b + VF_COLOR] = std.f32.from_bits(col)
+    f[b + VF_RADIUS] = rad
 }
 
-priv fn add_crowd(
-    mut crowd: [f32],
-    idx: u64,
-    x: f32,
-    z: f32,
-    kind: u32,
-    phase: f32,
-    col: u32,
-    home: f32,
-) {
-    if idx >= MAX_CROWD { return }
-    let b: u64 = idx * CROWD_STRIDE
+@overflow(wrap)
+priv fn add_crowd(mut f: [f32], idx: u64, x: f32, z: f32, kind: u32, phase: f32, col: u32, home: f32) {
+    if idx >= MAX_CROWD || f.len() < OFF_ZBUF { return }
+    let b: u64 = OFF_CROWD + idx * CROWD_STRIDE
     let vx: f32 = if home == 1.0 { 1.0 } else if home == 2.0 { 0.0 } else { cos_f32(phase) }
     let vz: f32 = if home == 1.0 { 0.0 } else if home == 2.0 { 1.0 } else { sin_f32(phase) }
-    crowd[b + CF_X] = x
-    crowd[b + CF_Y] = 0.0
-    crowd[b + CF_Z] = z
-    crowd[b + CF_VX] = vx
-    crowd[b + CF_VY] = 0.0
-    crowd[b + CF_VZ] = vz
-    crowd[b + CF_KIND] = kind.to_f32()
-    crowd[b + CF_STATE] = ES_INTACT.to_f32()
-    crowd[b + CF_PHASE] = phase
-    crowd[b + CF_COLOR] = std.f32.from_bits(col)
-    crowd[b + CF_HOME] = home
-    crowd[b + CF_SWALLOW_T] = 0.0
+    f[b + CF_X] = x
+    f[b + CF_Z] = z
+    f[b + CF_VX] = vx
+    f[b + CF_VZ] = vz
+    f[b + CF_KIND] = kind.to_f32()
+    f[b + CF_PHASE] = phase
+    f[b + CF_COLOR] = std.f32.from_bits(col)
+    f[b + CF_HOME] = home
 }
 
+@overflow(wrap)
+priv fn crowd_col(kind: u32, idx: u64) -> u32 {
+    if kind == CK_PED { palette_shirt(idx.to_u32()) }
+    else if kind == CK_DOG { palette_dog(idx) }
+    else if kind == CK_GOOSE { pack_rgba(248, 248, 242) }
+    else { pack_rgba(148, 162, 184) }
+}
+
+@overflow(wrap)
+priv fn clamp_off_walk(v: f32, lim: f32, out: f32) -> f32 {
+    if abs_f32(v) < lim { if v < 0.0 { -out } else { out } } else { v }
+}
+
+@overflow(wrap)
+priv fn swap_xz(is_z: bool, a: f32, b: f32) -> (f32, f32) {
+    if is_z { (a, b) } else { (b, a) }
+}
+
+// Suburban lot dimensions in 0.1m units: (bw, bh_base, bh_span, bd) for [inner_house, outer_house, inner_shop, outer_shop]
+const LOT_D: [u8; 16] = [
+    92, 52, 22, 92,   96, 56, 24, 94,
+    95, 62, 24, 95,   112, 68, 22, 94,
+]
+
+@overflow(wrap)
+priv fn add_park_ring(mut f: [f32], pr_in: u64, n: u64, turns: f32, a_off: f32, r0: f32, r_step: f32, mode: u32, rad: f32, h: f32, kind: u32, col: u32) -> u64 {
+    let cur: u64 = pr_in
+    let i: u64 = 0
+    while i < n {
+        let a: f32 = (i.to_f32() / n.to_f32()) * TAU * turns + a_off
+        let r: f32 = r0
+        let sc: f32 = 1.0
+        if mode == 2 {
+            a += state_rand(mut f) * 0.22
+            r = r0 + (i.to_f32() / n.to_f32()) * r_step
+            sc = 0.85 + state_rand(mut f) * 0.55
+        } else {
+            r = r0 + (i % 2).to_f32() * r_step
+        }
+        let px: f32 = cos_f32(a) * r; let pz: f32 = sin_f32(a) * r
+        if mode != 1 {
+            let lim: f32 = if mode == 0 { 5.8 } else { 5.4 }
+            let out: f32 = if mode == 0 { 6.4 } else { 6.8 }
+            px = clamp_off_walk(px, lim, out); pz = clamp_off_walk(pz, lim, out)
+        }
+        cur = add_prop(mut f, cur, px, pz, rad * sc, h * sc, kind, col, if mode == 1 { 0.0 } else { a })
+        i += 1
+    }
+    cur
+}
+
+@overflow(wrap)
+priv fn add_park_spiral(mut f: [f32], cr_in: u64, n: u64, turns: f32, r0: f32, r_span: f32, kind: u32, rand_r: bool) -> u64 {
+    let cur: u64 = cr_in
+    let i: u64 = 0
+    while i < n {
+        let r1: f32 = state_rand(mut f); let r2: f32 = state_rand(mut f)
+        let ph_r: f32 = if rand_r { state_rand(mut f) } else { r2 }
+        let r: f32 = if rand_r { r0 + r2 * r_span } else { r0 + sqrt_f32((i.to_f32() + 0.5) / n.to_f32()) * r_span }
+        let a: f32 = (i.to_f32() / n.to_f32()) * TAU * turns + r1 * (if rand_r { 0.5 } else { 0.4 })
+        add_crowd(mut f, cur, cos_f32(a) * r, sin_f32(a) * r, kind, ph_r * TAU, crowd_col(kind, i), 0.0)
+        cur += 1; i += 1
+    }
+    cur
+}
+
+@overflow(wrap)
 priv fn is_on_road(x: f32, z: f32) -> bool {
     let i: u32 = 0
     while i < 16 {
@@ -249,107 +265,47 @@ priv fn is_on_road(x: f32, z: f32) -> bool {
     false
 }
 
-pub fn build_world(
-    mut state: [f32],
-    mut p_pos: [f32],
-    mut p_vel: [f32],
-    mut p_col: [u32],
-    mut p_meta: [u32],
-    mut crowd: [f32],
-    mut vehs: [f32],
-    mut bldgs: [f32],
-    mut props: [f32],
-    mut blood_grid: [f32],
-) {
-    let bi: u64 = 0
-    while bi < BLOOD_W * BLOOD_H {
-        blood_grid[bi] = 0.0
-        bi += 1
-    }
-
+@overflow(wrap)
+pub fn build_world(mut f: [f32], mut u: [u32]) {
+    if f.len() < F_MEM_LEN || u.len() < U_MEM_LEN { return }
     let pr_cur: u64 = 0
     let bl_cur: u64 = 0
     let vh_cur: u64 = 0
     let cr_cur: u64 = 0
 
     // === 1) GRAND CENTRAL PARK PROPS ([-35, +35], ZERO overlapping umbrellas or benches!) ===
-    pr_cur = add_prop(mut props, pr_cur, 0.0, 0.0, 3.8, 3.2, PRK_FOUNTAIN, pack_rgba(74, 198, 240), 0.0)
+    pr_cur = add_prop(mut f, pr_cur, 0.0, 0.0, 3.8, 3.2, PRK_FOUNTAIN, pack_rgba(74, 198, 240), 0.0)
+    pr_cur = add_park_ring(mut f, pr_cur, 10, 1.0, 0.42, 16.5, 6.5, 0, 1.35, 2.7, PRK_CART, pack_rgba(228, 72, 68))
 
-    // 10 Red-and-white striped hot-dog umbrella carts (spaced cleanly away from café umbrellas!)
-    let ci: u64 = 0
-    while ci < 10 {
-        let ang: f32 = (ci.to_f32() / 10.0) * TAU + 0.42
-        let rr: f32 = 16.5 + (ci % 2).to_f32() * 6.5
-        let cx_p: f32 = cos_f32(ang) * rr
-        let cz_p: f32 = sin_f32(ang) * rr
-        if abs_f32(cx_p) < 5.8 { cx_p = if cx_p < 0.0 { -6.4 } else { 6.4 } }
-        if abs_f32(cz_p) < 5.8 { cz_p = if cz_p < 0.0 { -6.4 } else { 6.4 } }
-        pr_cur = add_prop(mut props, pr_cur, cx_p, cz_p, 1.35, 2.7, PRK_CART, pack_rgba(228, 72, 68), ang)
-        ci += 1
-    }
-
-    // 16 Outdoor café umbrella tables cleanly spaced in plaza quadrants (zero overlap!)
-    let cfi: u64 = 0
-    while cfi < 16 {
-        let qx: f32 = if (cfi & 1) == 0 { 1.0 } else { -1.0 }
-        let qz: f32 = if (cfi & 2) == 0 { 1.0 } else { -1.0 }
-        let ox: f32 = ((cfi / 4) % 2).to_f32() * 6.4
-        let oz: f32 = ((cfi / 8) % 2).to_f32() * 6.4
-        pr_cur = add_prop(mut props, pr_cur, qx * (8.4 + ox), qz * (8.4 + oz), 1.45, 2.4, PRK_CAFE, palette_shirt(cfi.to_u32()), 0.0)
-        cfi += 1
-    }
-
-    // 24 Wooden park benches along the 4 cross walkways
-    let bni: u64 = 0
-    while bni < 24 {
-        let side: f32 = if (bni & 1) == 0 { 3.3 } else { -3.3 }
-        let pos: f32 = 7.8 + ((bni / 2) % 6).to_f32() * 4.4
-        let sign: f32 = if (bni / 12) == 0 { 1.0 } else { -1.0 }
-        let horiz: bool = ((bni / 2) & 1) == 0
-        if horiz {
-            pr_cur = add_prop(mut props, pr_cur, side, sign * pos, 0.85, 1.0, PRK_BENCH, pack_rgba(182, 124, 68), HALF_PI)
+    // 16 Outdoor café umbrella tables + 24 Wooden park benches (1 shared add_prop call site!)
+    let pbi: u64 = 0
+    while pbi < 40 {
+        if pbi < 16 {
+            let qx: f32 = if (pbi & 1) == 0 { 1.0 } else { -1.0 }
+            let qz: f32 = if (pbi & 2) == 0 { 1.0 } else { -1.0 }
+            let ox: f32 = ((pbi / 4) % 2).to_f32() * 6.4
+            let oz: f32 = ((pbi / 8) % 2).to_f32() * 6.4
+            pr_cur = add_prop(mut f, pr_cur, qx * (8.4 + ox), qz * (8.4 + oz), 1.45, 2.4, PRK_CAFE, palette_shirt(pbi.to_u32()), 0.0)
         } else {
-            pr_cur = add_prop(mut props, pr_cur, sign * pos, side, 0.85, 1.0, PRK_BENCH, pack_rgba(182, 124, 68), 0.0)
+            let bni: u64 = pbi - 16
+            let side: f32 = if (bni & 1) == 0 { 3.3 } else { -3.3 }
+            let pos: f32 = (if (bni / 12) == 0 { 1.0 } else { -1.0 }) * (7.8 + ((bni / 2) % 6).to_f32() * 4.4)
+            let horiz: bool = ((bni / 2) & 1) == 0
+            let (bx_p, bz_p) = swap_xz(horiz, side, pos)
+            pr_cur = add_prop(mut f, pr_cur, bx_p, bz_p, 0.85, 1.0, PRK_BENCH, pack_rgba(182, 124, 68), if horiz { HALF_PI } else { 0.0 })
         }
-        bni += 1
+        pbi += 1
     }
 
-    // 24 Park streetlamps
-    let lmi: u64 = 0
-    while lmi < 24 {
-        let a: f32 = (lmi.to_f32() / 24.0) * TAU
-        let r: f32 = 14.5 + (lmi % 2).to_f32() * 14.5
-        pr_cur = add_prop(mut props, pr_cur, cos_f32(a) * r, sin_f32(a) * r, 0.55, 3.6, PRK_LAMP, pack_rgba(255, 240, 172), 0.0)
-        lmi += 1
-    }
-
-    // 48 Lush layered Donut County park trees (spaced naturally!)
-    let tr: u64 = 0
-    while tr < 48 {
-        let a: f32 = (tr.to_f32() / 48.0) * TAU * 3.0 + state_rand(mut state) * 0.22
-        let r: f32 = 14.5 + (tr.to_f32() / 48.0) * 18.8
-        let tx: f32 = cos_f32(a) * r
-        let tz: f32 = sin_f32(a) * r
-        if abs_f32(tx) < 5.4 { tx = if tx < 0.0 { -6.8 } else { 6.8 } }
-        if abs_f32(tz) < 5.4 { tz = if tz < 0.0 { -6.8 } else { 6.8 } }
-        let sc: f32 = 0.85 + state_rand(mut state) * 0.55
-        pr_cur = add_prop(mut props, pr_cur, tx, tz, 1.55 * sc, 4.4 * sc, PRK_TREE, pack_rgba(104, 186, 98), a)
-        tr += 1
-    }
+    pr_cur = add_park_ring(mut f, pr_cur, 24, 1.0, 0.0, 14.5, 14.5, 1, 0.55, 3.6, PRK_LAMP, pack_rgba(255, 240, 172))
+    pr_cur = add_park_ring(mut f, pr_cur, 48, 3.0, 0.0, 14.5, 18.8, 2, 1.55, 4.4, PRK_TREE, pack_rgba(104, 186, 98))
 
     // === 2) STREETSCAPE PROPS across inner & mid intersections ===
     let rx_i: u32 = 4
     while rx_i < 12 {
         let rz_i: u32 = 4
         while rz_i < 12 {
-            let ix: f32 = road_coord(rx_i)
-            let iz: f32 = road_coord(rz_i)
-            pr_cur = add_prop(mut props, pr_cur, ix + 7.2, iz + 7.2, 0.45, 4.2, PRK_TRAFFIC_LIGHT, pack_rgba(52, 58, 68), 0.0)
-            pr_cur = add_prop(mut props, pr_cur, ix - 7.4, iz + 7.4, 0.42, 1.0, PRK_HYDRANT, pack_rgba(228, 52, 52), 0.0)
-            if ((rx_i + rz_i) & 1) == 0 {
-                pr_cur = add_prop(mut props, pr_cur, ix + 7.6, iz + 16.0, 1.2, 2.5, PRK_BUS_STOP, pack_rgba(88, 162, 214), 0.0)
-            }
-            pr_cur = add_prop(mut props, pr_cur, ix - 7.6, iz - 18.0, 1.25, 4.2, PRK_TREE, pack_rgba(98, 178, 92), 0.0)
+            pr_cur = add_yard_props(mut f, pr_cur, road_coord(rx_i), road_coord(rz_i), 27, if ((rx_i + rz_i) & 1) == 0 { 31 } else { 30 }, rx_i, rz_i)
             rz_i += 1
         }
         rx_i += 1
@@ -367,162 +323,91 @@ pub fn build_world(
             let bcx: f32 = block_coord(bx_i)
             let bcz: f32 = block_coord(bz_i)
             let ring_dist: f32 = max_f32(abs_f32(bcx), abs_f32(bcz))
-            if ring_dist < 80.0 {
-                // Inner ring: 4 lots per block -> Cozy Donut County Houses & Striped Corner Shops!
+            if ring_dist < 130.0 {
+                let inner: bool = ring_dist < 80.0
+                let n_lots: u32 = if inner { 4 } else { 3 }
                 let lot: u32 = 0
-                while lot < 4 {
-                    let ox: f32 = if (lot & 1) == 0 { -6.5 } else { 6.5 }
-                    let oz: f32 = if (lot & 2) == 0 { -6.5 } else { 6.5 }
-                    let is_shop: bool = ((bx_i + bz_i + lot) % 3) == 0
-                    let wall: u32 = palette_wall(bx_i * 7 + bz_i * 3 + lot)
-                    if is_shop {
-                        let awning: u32 = match (lot & 3) {
-                            0 => pack_rgba(224, 76, 68),
-                            1 => pack_rgba(82, 162, 212),
-                            2 => pack_rgba(238, 188, 72),
-                            _ => pack_rgba(98, 178, 118),
+                while lot < n_lots {
+                    let ox: f32 = if inner { if (lot & 1) == 0 { -6.5 } else { 6.5 } } else if lot == 0 { -6.4 } else if lot == 1 { 6.4 } else { 0.0 }
+                    let oz: f32 = if inner { if (lot & 2) == 0 { -6.5 } else { 6.5 } } else if lot < 2 { -6.2 } else { 6.2 }
+                    let is_shop: bool = if inner { ((bx_i + bz_i + lot) % 3) == 0 } else { lot == 2 && ((bx_i + bz_i) & 1) == 0 }
+                    let wall: u32 = palette_wall(if inner { bx_i * 7 + bz_i * 3 + lot } else { bx_i * 11 + bz_i * 5 + lot })
+                    let rv: f32 = state_rand(mut f)
+                    let lo: u64 = ((if is_shop { 2 } else { 0 }) + (if inner { 0 } else { 1 })) * 4
+                    let bw_l: f32 = LOT_D[lo].to_f32() * 0.1
+                    let bh_l: f32 = (LOT_D[lo + 1].to_f32() + rv * LOT_D[lo + 2].to_f32()) * 0.1
+                    let bd_l: f32 = LOT_D[lo + 3].to_f32() * 0.1
+                    let c2_l: u32 = if is_shop { if inner { rgb_at(W_PAL, 22 + (lot & 3).to_u64()) } else { pack_rgba(224, 92, 72) } } else if inner { rgb_at(W_PAL, 26 + ((bx_i + lot) % 4).to_u64()) } else { rgb_at(W_PAL, 30 + ((bx_i + bz_i + lot) % 4).to_u64()) }
+                    let sd_l: u32 = if is_shop { if inner { bx_i * 31 + bz_i * 17 + lot } else { bx_i * 23 + bz_i * 19 + lot } } else if inner { bx_i * 19 + bz_i * 29 + lot } else { bx_i * 13 + bz_i * 37 + lot }
+                    add_bldg(mut f, bl_cur, bcx + ox, 0.0, bcz + oz, bw_l, bh_l, bd_l, if is_shop { BK_SHOP } else { BK_HOUSE }, wall, c2_l, sd_l)
+                    bl_cur += 1; lot += 1
+                }
+                pr_cur = add_yard_props(mut f, pr_cur, bcx, bcz, if inner { 0 } else { 9 }, if inner { 9 } else { 15 }, bx_i, bz_i)
+                if inner {
+                    let is_cf: bool = ((bx_i + bz_i) & 1) == 0
+                    pr_cur = add_prop(mut f, pr_cur, bcx, bcz - 11.8, if is_cf { 1.25 } else { 0.45 }, if is_cf { 2.3 } else { 3.4 }, if is_cf { PRK_CAFE } else { PRK_LAMP }, if is_cf { palette_shirt(bx_i * 5 + bz_i) } else { pack_rgba(255, 240, 172) }, 0.0)
+                    if bz_i == 7 || bx_i == 7 {
+                        let is_z: bool = bz_i == 7
+                        let main_i: u32 = if is_z { bx_i } else { bz_i }
+                        let side_s: f32 = -1.0
+                        while side_s <= 1.0 {
+                            let e_off: f32 = side_s * 23.5
+                            let si_u: u32 = (side_s + 2.0).to_u32()
+                            let r1: f32 = state_rand(mut f); let r2: f32 = state_rand(mut f)
+                            let (dx1, dz1) = swap_xz(is_z, -6.5, e_off)
+                            let bj: u32 = 0
+                            while bj < 2 {
+                                let is_s: bool = bj == 1
+                                let (dx_b, dz_b) = swap_xz(is_z, if is_s { 6.5 } else { -6.5 }, e_off)
+                                let wb: u32 = palette_wall(main_i * (if is_s { 17 } else { 13 }) + si_u * (if is_s { 7 } else { 5 }) + bj)
+                                let c2_b: u32 = if is_s { if is_z { pack_rgba(88, 168, 212) } else { pack_rgba(224, 76, 68) } } else if is_z { pack_rgba(186, 92, 74) } else { pack_rgba(96, 116, 138) }
+                                add_bldg(mut f, bl_cur, bcx + dx_b, 0.0, bcz + dz_b, if is_s { 9.4 } else { 9.2 }, (if is_s { 6.2 + r2 * 2.0 } else { 5.4 + r1 * 2.0 }), 9.2, if is_s { BK_SHOP } else { BK_HOUSE }, wb, c2_b, main_i * (if is_s { 29 } else { 23 }) + (if is_s { if is_z { 19 } else { 21 } } else if is_z { 11 } else { 13 }))
+                                bl_cur += 1; bj += 1
+                            }
+                            let pj: u32 = 0
+                            while pj < 3 {
+                                let (pxo, pzo) = swap_xz(is_z, if pj == 0 { 0.0 } else if pj == 1 { -5.2 } else { 5.2 }, e_off + side_s * (if pj == 0 { -7.8 } else { 7.6 }))
+                                let pr_p: f32 = if pj == 0 { 1.05 } else if pj == 1 { 1.15 } else { 0.85 }
+                                let ph_p: f32 = if pj == 0 { 3.4 } else if pj == 1 { 2.2 } else { 1.0 }
+                                let pk_p: u32 = if pj == 0 { PRK_TREE } else if pj == 1 { PRK_CAFE } else { PRK_BENCH }
+                                let pc_p: u32 = if pj == 0 { pack_rgba(104, 186, 98) } else if pj == 1 { palette_shirt(main_i + (if is_z { 3 } else { 4 })) } else { pack_rgba(182, 124, 68) }
+                                let prot: f32 = if pj == 0 { if is_z { bcz + dz1 } else { bcx + dx1 } } else if pj == 2 && !is_z { HALF_PI } else { 0.0 }
+                                pr_cur = add_prop(mut f, pr_cur, bcx + pxo, bcz + pzo, pr_p, ph_p, pk_p, pc_p, prot)
+                                pj += 1
+                            }
+                            side_s += 2.0
                         }
-                        add_bldg(mut bldgs, bl_cur, bcx + ox, 0.0, bcz + oz, 9.5, 6.2 + state_rand(mut state) * 2.4, 9.5, BK_SHOP, wall, awning, bx_i * 31 + bz_i * 17 + lot)
-                    } else {
-                        let roof: u32 = match ((bx_i + lot) % 4) {
-                            0 => pack_rgba(192, 92, 74),
-                            1 => pack_rgba(96, 116, 138),
-                            2 => pack_rgba(176, 108, 68),
-                            _ => pack_rgba(86, 136, 118),
-                        }
-                        add_bldg(mut bldgs, bl_cur, bcx + ox, 0.0, bcz + oz, 9.2, 5.2 + state_rand(mut state) * 2.2, 9.2, BK_HOUSE, wall, roof, bx_i * 19 + bz_i * 29 + lot)
-                    }
-                    bl_cur += 1
-                    lot += 1
-                }
-                pr_cur = add_prop(mut props, pr_cur, bcx, bcz, 1.15, 3.8, PRK_TREE, pack_rgba(104, 186, 98), (bx_i + bz_i).to_f32())
-                // Cozy suburban lawn set-dressing: yard trees, patio umbrellas & benches so lawns feel handcrafted!
-                pr_cur = add_prop(mut props, pr_cur, bcx - 12.2, bcz - 0.5, 1.05, 3.4, PRK_TREE, pack_rgba(98, 178, 92), (bx_i * 3 + bz_i).to_f32())
-                pr_cur = add_prop(mut props, pr_cur, bcx + 12.2, bcz + 0.5, 1.02, 3.2, PRK_TREE, pack_rgba(112, 192, 98), (bx_i + bz_i * 5).to_f32())
-                pr_cur = add_prop(mut props, pr_cur, bcx - 5.2, bcz - 0.4, 1.15, 2.3, PRK_CAFE, palette_shirt(bx_i * 7 + bz_i), 0.0)
-                pr_cur = add_prop(mut props, pr_cur, bcx + 5.2, bcz + 0.4, 0.95, 3.1, PRK_TREE, pack_rgba(104, 186, 98), (bx_i + bz_i * 2).to_f32())
-                pr_cur = add_prop(mut props, pr_cur, bcx, bcz + 11.8, 0.82, 1.0, PRK_BENCH, pack_rgba(182, 124, 68), 0.0)
-                pr_cur = add_prop(mut props, pr_cur, bcx - 7.8, bcz - 11.4, 0.82, 1.0, PRK_BENCH, pack_rgba(182, 124, 68), 0.0)
-                pr_cur = add_prop(mut props, pr_cur, bcx + 8.2, bcz - 11.4, 0.98, 3.2, PRK_TREE, pack_rgba(104, 188, 96), (bx_i * 5 + bz_i).to_f32())
-                pr_cur = add_prop(mut props, pr_cur, bcx - 11.8, bcz - 11.4, 0.36, 1.0, PRK_HYDRANT, pack_rgba(232, 42, 48), 0.0)
-                if ((bx_i + bz_i) & 1) == 0 {
-                    pr_cur = add_prop(mut props, pr_cur, bcx, bcz - 11.8, 1.25, 2.3, PRK_CAFE, palette_shirt(bx_i * 5 + bz_i), 0.0)
-                } else {
-                    pr_cur = add_prop(mut props, pr_cur, bcx, bcz - 11.8, 0.45, 3.4, PRK_LAMP, pack_rgba(255, 240, 172), 0.0)
-                }
-                // Fill the double-length park-bordering boulevards (bz_i == 7 or bx_i == 7) so ZERO empty green lawns exist!
-                if bz_i == 7 {
-                    let side_s: f32 = -1.0
-                    while side_s <= 1.0 {
-                        let pz_e: f32 = bcz + side_s * 23.5
-                        let w1: u32 = palette_wall(bx_i * 13 + (side_s + 2.0).to_u32() * 5)
-                        let w2: u32 = palette_wall(bx_i * 17 + (side_s + 2.0).to_u32() * 7 + 1)
-                        add_bldg(mut bldgs, bl_cur, bcx - 6.5, 0.0, pz_e, 9.2, 5.4 + state_rand(mut state) * 2.0, 9.2, BK_HOUSE, w1, pack_rgba(186, 92, 74), bx_i * 23 + 11)
-                        bl_cur += 1
-                        add_bldg(mut bldgs, bl_cur, bcx + 6.5, 0.0, pz_e, 9.4, 6.2 + state_rand(mut state) * 2.0, 9.2, BK_SHOP, w2, pack_rgba(88, 168, 212), bx_i * 29 + 19)
-                        bl_cur += 1
-                        pr_cur = add_prop(mut props, pr_cur, bcx, pz_e - side_s * 7.8, 1.05, 3.4, PRK_TREE, pack_rgba(104, 186, 98), pz_e)
-                        pr_cur = add_prop(mut props, pr_cur, bcx - 5.2, pz_e + side_s * 7.6, 1.15, 2.2, PRK_CAFE, palette_shirt(bx_i + 3), 0.0)
-                        pr_cur = add_prop(mut props, pr_cur, bcx + 5.2, pz_e + side_s * 7.6, 0.85, 1.0, PRK_BENCH, pack_rgba(182, 124, 68), 0.0)
-                        side_s += 2.0
-                    }
-                } else if bx_i == 7 {
-                    let side_s: f32 = -1.0
-                    while side_s <= 1.0 {
-                        let px_e: f32 = bcx + side_s * 23.5
-                        let w1: u32 = palette_wall(bz_i * 13 + (side_s + 2.0).to_u32() * 5)
-                        let w2: u32 = palette_wall(bz_i * 17 + (side_s + 2.0).to_u32() * 7 + 1)
-                        add_bldg(mut bldgs, bl_cur, px_e, 0.0, bcz - 6.5, 9.2, 5.4 + state_rand(mut state) * 2.0, 9.2, BK_HOUSE, w1, pack_rgba(96, 116, 138), bz_i * 23 + 13)
-                        bl_cur += 1
-                        add_bldg(mut bldgs, bl_cur, px_e, 0.0, bcz + 6.5, 9.4, 6.2 + state_rand(mut state) * 2.0, 9.2, BK_SHOP, w2, pack_rgba(224, 76, 68), bz_i * 29 + 21)
-                        bl_cur += 1
-                        pr_cur = add_prop(mut props, pr_cur, px_e - side_s * 7.8, bcz, 1.05, 3.4, PRK_TREE, pack_rgba(104, 186, 98), px_e)
-                        pr_cur = add_prop(mut props, pr_cur, px_e + side_s * 7.6, bcz - 5.2, 1.15, 2.2, PRK_CAFE, palette_shirt(bz_i + 4), 0.0)
-                        pr_cur = add_prop(mut props, pr_cur, px_e + side_s * 7.6, bcz + 5.2, 0.85, 1.0, PRK_BENCH, pack_rgba(182, 124, 68), HALF_PI)
-                        side_s += 2.0
                     }
                 }
-            } else if ring_dist < 130.0 {
-                // Suburb outer ring: 3 lots per block + yard tree & lamp
-                let lot: u32 = 0
-                while lot < 3 {
-                    let ox: f32 = if lot == 0 { -6.4 } else if lot == 1 { 6.4 } else { 0.0 }
-                    let oz: f32 = if lot < 2 { -6.2 } else { 6.2 }
-                    let wall: u32 = palette_wall(bx_i * 11 + bz_i * 5 + lot)
-                    let is_shop: bool = lot == 2 && ((bx_i + bz_i) & 1) == 0
-                    if is_shop {
-                        add_bldg(mut bldgs, bl_cur, bcx + ox, 0.0, bcz + oz, 11.2, 6.8 + state_rand(mut state) * 2.2, 9.4, BK_SHOP, wall, pack_rgba(224, 92, 72), bx_i * 23 + bz_i * 19 + lot)
-                    } else {
-                        let roof: u32 = match ((bx_i + bz_i + lot) % 4) {
-                            0 => pack_rgba(186, 86, 68),
-                            1 => pack_rgba(92, 112, 136),
-                            2 => pack_rgba(168, 102, 62),
-                            _ => pack_rgba(84, 132, 112),
-                        }
-                        add_bldg(mut bldgs, bl_cur, bcx + ox, 0.0, bcz + oz, 9.6, 5.6 + state_rand(mut state) * 2.4, 9.4, BK_HOUSE, wall, roof, bx_i * 13 + bz_i * 37 + lot)
-                    }
-                    bl_cur += 1
-                    lot += 1
-                }
-                pr_cur = add_prop(mut props, pr_cur, bcx - 7.8, bcz + 5.6, 1.10, 3.6, PRK_TREE, pack_rgba(104, 186, 98), bx_i.to_f32())
-                pr_cur = add_prop(mut props, pr_cur, bcx + 7.8, bcz + 5.6, 0.45, 3.6, PRK_LAMP, pack_rgba(255, 240, 172), 0.0)
-                pr_cur = add_prop(mut props, pr_cur, bcx - 11.5, bcz - 11.0, 0.96, 3.2, PRK_TREE, pack_rgba(98, 178, 92), bz_i.to_f32())
-                pr_cur = add_prop(mut props, pr_cur, bcx + 11.5, bcz + 11.2, 1.20, 2.2, PRK_CAFE, palette_shirt(bx_i + bz_i * 3), 0.0)
-                pr_cur = add_prop(mut props, pr_cur, bcx - 6.2, bcz - 11.5, 0.82, 1.0, PRK_BENCH, pack_rgba(182, 124, 68), 0.0)
-                pr_cur = add_prop(mut props, pr_cur, bcx + 7.2, bcz - 11.5, 0.95, 3.1, PRK_TREE, pack_rgba(108, 190, 98), (bx_i + bz_i * 3).to_f32())
-            } else if ring_dist < 180.0 {
-                // Mid-rise apartments (14-28m)
-                let lot: u32 = 0
-                while lot < 2 {
-                    let ox: f32 = if lot == 0 { -6.0 } else { 6.0 }
-                    let oz: f32 = state_rand_range(mut state, -2.5, 2.5)
-                    let wall: u32 = palette_wall(bx_i * 5 + bz_i * 11 + lot)
-                    let win: u32 = if (lot & 1) == 0 { pack_rgba(128, 214, 244) } else { pack_rgba(252, 224, 146) }
-                    add_bldg(mut bldgs, bl_cur, bcx + ox, 0.0, bcz + oz, 10.6, 14.0 + state_rand(mut state) * 14.0, 14.0, BK_MIDRISE, wall, win, bx_i * 41 + bz_i * 13 + lot)
-                    bl_cur += 1
-                    lot += 1
-                }
-                // Midrise plaza trees & benches so concrete plazas never look barren!
-                pr_cur = add_prop(mut props, pr_cur, bcx - 11.2, bcz + 11.2, 1.05, 3.4, PRK_TREE, pack_rgba(104, 186, 98), bx_i.to_f32())
-                pr_cur = add_prop(mut props, pr_cur, bcx + 11.2, bcz - 11.2, 1.05, 3.4, PRK_TREE, pack_rgba(98, 178, 92), bz_i.to_f32())
-                pr_cur = add_prop(mut props, pr_cur, bcx, bcz + 11.8, 0.85, 1.0, PRK_BENCH, pack_rgba(182, 124, 68), 0.0)
             } else if ring_dist < 250.0 {
-                // Midtown high-rises (24-48m) + scaled plaza trees, striped kiosks & street furniture
+                // Mid-rise (14-28m) & Midtown high-rises (24-48m)
+                let hi_r: bool = ring_dist >= 180.0
                 let lot: u32 = 0
                 while lot < 2 {
-                    let ox: f32 = if lot == 0 { -6.2 } else { 6.2 }
-                    let oz: f32 = state_rand_range(mut state, -2.0, 2.0)
-                    let wall: u32 = palette_wall(bx_i * 3 + bz_i * 7 + lot)
-                    let win: u32 = if (lot & 1) == 0 { pack_rgba(116, 222, 248) } else { pack_rgba(255, 224, 134) }
-                    add_bldg(mut bldgs, bl_cur, bcx + ox, 0.0, bcz + oz, 11.2, 24.0 + state_rand(mut state) * 24.0, 14.6, BK_MIDRISE, wall, win, bx_i * 29 + bz_i * 17 + lot)
-                    bl_cur += 1
-                    lot += 1
+                    let ox: f32 = if lot == 0 { if hi_r { -6.2 } else { -6.0 } } else { if hi_r { 6.2 } else { 6.0 } }
+                    let r1: f32 = state_rand(mut f); let r2: f32 = state_rand(mut f)
+                    let oz_sp: f32 = if hi_r { 2.0 } else { 2.5 }
+                    let oz: f32 = -oz_sp + r1 * (oz_sp * 2.0)
+                    let wall: u32 = palette_wall(if hi_r { bx_i * 3 + bz_i * 7 + lot } else { bx_i * 5 + bz_i * 11 + lot })
+                    let win_i: u64 = 70 + (lot & 1).to_u64() * 2 + (if hi_r { 0 } else { 1 })
+                    let win: u32 = rgb_at(W_PAL, win_i)
+                    let bw_m: f32 = if hi_r { 11.2 } else { 10.6 }
+                    let bh_m: f32 = if hi_r { 24.0 + r2 * 24.0 } else { 14.0 + r2 * 14.0 }
+                    let bd_m: f32 = if hi_r { 14.6 } else { 14.0 }
+                    let sd_m: u32 = if hi_r { bx_i * 29 + bz_i * 17 + lot } else { bx_i * 41 + bz_i * 13 + lot }
+                    add_bldg(mut f, bl_cur, bcx + ox, 0.0, bcz + oz, bw_m, bh_m, bd_m, BK_MIDRISE, wall, win, sd_m)
+                    bl_cur += 1; lot += 1
                 }
-                pr_cur = add_prop(mut props, pr_cur, bcx - 11.2, bcz + 10.8, 1.75, 5.2, PRK_TREE, pack_rgba(102, 182, 96), bx_i.to_f32())
-                pr_cur = add_prop(mut props, pr_cur, bcx + 11.2, bcz + 10.8, 1.75, 5.0, PRK_TREE, pack_rgba(94, 174, 92), bz_i.to_f32())
-                pr_cur = add_prop(mut props, pr_cur, bcx - 11.2, bcz - 10.8, 1.65, 4.8, PRK_TREE, pack_rgba(108, 188, 98), (bx_i + bz_i).to_f32())
-                pr_cur = add_prop(mut props, pr_cur, bcx + 11.2, bcz - 10.8, 1.60, 4.6, PRK_TREE, pack_rgba(96, 176, 92), (bx_i * 3 + bz_i).to_f32())
-                pr_cur = add_prop(mut props, pr_cur, bcx, bcz + 11.8, 1.55, 2.4, PRK_BUS_STOP, pack_rgba(78, 148, 212), 0.0)
+                pr_cur = add_yard_props(mut f, pr_cur, bcx, bcz, if hi_r { 18 } else { 15 }, if hi_r { 23 } else { 18 }, bx_i, bz_i)
             } else {
                 // Outer Mega-Downtown Skyline: Stepped Art-Deco Skyscrapers (52-150m!) + lush plaza trees
-                let wall: u32 = match ((bx_i + bz_i) % 4) {
-                    0 => pack_rgba(176, 196, 218),
-                    1 => pack_rgba(224, 212, 198),
-                    2 => pack_rgba(154, 174, 198),
-                    _ => pack_rgba(206, 190, 216),
-                }
-                let win: u32 = match ((bx_i * 3 + bz_i) % 3) {
-                    0 => pack_rgba(116, 222, 248),
-                    1 => pack_rgba(255, 224, 134),
-                    _ => pack_rgba(168, 242, 252),
-                }
+                let wall: u32 = rgb_at(W_PAL, 34 + ((bx_i + bz_i) % 4).to_u64())
+                let win: u32 = rgb_at(W_PAL, 38 + ((bx_i * 3 + bz_i) % 3).to_u64())
                 let h_extra: f32 = if ring_dist > 300.0 { 36.0 } else { 0.0 }
-                add_bldg(mut bldgs, bl_cur, bcx, 0.0, bcz, 18.0 + state_rand(mut state) * 5.0, 52.0 + h_extra + state_rand(mut state) * 62.0, 18.0 + state_rand(mut state) * 5.0, BK_SKYSCRAPER, wall, win, bx_i * 53 + bz_i * 23)
+                let r1: f32 = state_rand(mut f); let r2: f32 = state_rand(mut f); let r3: f32 = state_rand(mut f)
+                add_bldg(mut f, bl_cur, bcx, 0.0, bcz, 18.0 + r1 * 5.0, 52.0 + h_extra + r2 * 62.0, 18.0 + r3 * 5.0, BK_SKYSCRAPER, wall, win, bx_i * 53 + bz_i * 23)
                 bl_cur += 1
-                pr_cur = add_prop(mut props, pr_cur, bcx - 11.8, bcz + 11.8, 1.80, 5.4, PRK_TREE, pack_rgba(104, 186, 98), bx_i.to_f32())
-                pr_cur = add_prop(mut props, pr_cur, bcx + 11.8, bcz + 11.8, 1.70, 5.0, PRK_TREE, pack_rgba(94, 176, 92), bz_i.to_f32())
-                pr_cur = add_prop(mut props, pr_cur, bcx - 11.8, bcz - 11.8, 1.65, 4.8, PRK_TREE, pack_rgba(102, 184, 96), (bx_i * 3 + bz_i).to_f32())
-                pr_cur = add_prop(mut props, pr_cur, bcx + 11.8, bcz - 11.8, 0.45, 3.6, PRK_LAMP, pack_rgba(255, 240, 172), 0.0)
+                pr_cur = add_yard_props(mut f, pr_cur, bcx, bcz, 23, 27, bx_i, bz_i)
             }
             bz_i += 1
         }
@@ -531,17 +416,16 @@ pub fn build_world(
 
     // === 4) 36 WARM LAYERED LIMESTONE COASTAL CLIFFS & MOLTEN CORE ===
     let cr: u64 = 0
-    while cr < 36 {
+    while cr < 37 {
+        let is_core: bool = cr == 36
         let a: f32 = (cr.to_f32() / 36.0) * TAU
         let rr: f32 = 445.0 + (cr % 3).to_f32() * 34.0
-        let sz: f32 = 24.0 + (cr % 4).to_f32() * 7.5
-        let ht: f32 = 14.0 + (cr % 3).to_f32() * 10.0
-        add_bldg(mut bldgs, bl_cur, cos_f32(a) * rr, -2.0, sin_f32(a) * rr, sz * 2.0, ht, sz * 2.0, BK_CRUST, pack_rgba(182, 166, 142), pack_rgba(142, 128, 108), cr.to_u32() + 17)
+        let sz2: f32 = if is_core { 130.0 } else { (24.0 + (cr % 4).to_f32() * 7.5) * 2.0 }
+        let ht: f32 = if is_core { 62.0 } else { 14.0 + (cr % 3).to_f32() * 10.0 }
+        add_bldg(mut f, bl_cur, if is_core { 0.0 } else { cos_f32(a) * rr }, if is_core { -44.0 } else { -2.0 }, if is_core { 0.0 } else { sin_f32(a) * rr }, sz2, ht, sz2, if is_core { BK_CORE } else { BK_CRUST }, if is_core { pack_rgba(255, 128, 22) } else { pack_rgba(182, 166, 142) }, if is_core { pack_rgba(255, 244, 168) } else { pack_rgba(142, 128, 108) }, if is_core { 999 } else { cr.to_u32() + 17 })
         bl_cur += 1
         cr += 1
     }
-    add_bldg(mut bldgs, bl_cur, 0.0, -44.0, 0.0, 130.0, 62.0, 130.0, BK_CORE, pack_rgba(255, 128, 22), pack_rgba(255, 244, 168), 999)
-    bl_cur += 1
 
     // === 5) 640 EVENLY-SPACED, NON-OVERLAPPING LANE-FOLLOWING VEHICLES ===
     // 16 roads x 2 axes x 2 dirs x 10 cars/lane = 640 vehicles at ~70m uniform spacing!
@@ -563,28 +447,10 @@ pub fn build_world(
                     let vx: f32 = if ax == 0 { along } else { lane }
                     let vz: f32 = if ax == 0 { lane } else { along }
                     let vid: u32 = vh_cur.to_u32()
-                    let kind: u32 = match (vid % 10) {
-                        0 => VK_TAXI,
-                        1 => VK_POLICE,
-                        2 => VK_BUS,
-                        3 => VK_VAN,
-                        _ => VK_CAR,
-                    }
-                    let col: u32 = match kind {
-                        1 => pack_rgba(248, 206, 62),
-                        2 => pack_rgba(44, 52, 68),
-                        3 => pack_rgba(242, 242, 238),
-                        4 => if (vid & 1) == 0 { pack_rgba(244, 192, 68) } else { pack_rgba(218, 76, 72) },
-                        _ => match (vid % 6) {
-                            0 => pack_rgba(226, 82, 74),
-                            1 => pack_rgba(82, 168, 218),
-                            2 => pack_rgba(104, 196, 132),
-                            3 => pack_rgba(234, 146, 72),
-                            4 => pack_rgba(242, 238, 230),
-                            _ => pack_rgba(168, 132, 206),
-                        },
-                    }
-                    add_veh(mut vehs, vh_cur, vx, vz, ax, lane, dir, lane_spd, kind, col)
+                    let kind: u32 = VEH_KIND_T[(vid % 10).to_u64()].to_u32()
+                    let ci_v: u64 = if kind == 0 { 41 + (vid % 6).to_u64() } else if kind == 4 { 68 + (vid & 1).to_u64() } else { 64 + kind.to_u64() }
+                    let col: u32 = rgb_at(W_PAL, ci_v)
+                    add_veh(mut f, vh_cur, vx, vz, ax, lane, dir, lane_spd, kind, col)
                     vh_cur += 1
                     k += 1
                 }
@@ -595,49 +461,20 @@ pub fn build_world(
         r_i += 1
     }
 
-    // === 6) 3,800 PROPERLY PLACED, SPREAD-OUT NPCs & ANIMALS (NO MOSH-PIT!) ===
-    // 6a) Grand Central Park: 180 villagers + 55 geese + 75 pigeons + 40 dogs = 350
-    let p_i: u64 = 0
-    while p_i < 180 {
-        let a: f32 = (p_i.to_f32() / 180.0) * TAU * 5.0 + state_rand(mut state) * 0.4
-        let r: f32 = 6.0 + sqrt_f32((p_i.to_f32() + 0.5) / 180.0) * 27.0
-        add_crowd(mut crowd, cr_cur, cos_f32(a) * r, sin_f32(a) * r, CK_PED, state_rand(mut state) * TAU, palette_shirt(p_i.to_u32()), 0.0)
-        cr_cur += 1
-        p_i += 1
-    }
-    let g_i: u64 = 0
-    while g_i < 55 {
-        let a: f32 = (g_i.to_f32() / 55.0) * TAU * 3.0 + state_rand(mut state) * 0.4
-        let r: f32 = 5.5 + sqrt_f32((g_i.to_f32() + 0.5) / 55.0) * 18.5
-        add_crowd(mut crowd, cr_cur, cos_f32(a) * r, sin_f32(a) * r, CK_GOOSE, state_rand(mut state) * TAU, pack_rgba(248, 248, 242), 0.0)
-        cr_cur += 1
-        g_i += 1
-    }
+    // === 6) 3,800 PROPERLY PLACED, SPREAD-OUT NPCs & ANIMALS ===
+    cr_cur = add_park_spiral(mut f, cr_cur, 180, 5.0, 6.0, 27.0, CK_PED, false)
+    cr_cur = add_park_spiral(mut f, cr_cur, 55, 3.0, 5.5, 18.5, CK_GOOSE, false)
     let pg_i: u64 = 0
     while pg_i < 75 {
+        let r1: f32 = state_rand(mut f); let r2: f32 = state_rand(mut f); let r3: f32 = state_rand(mut f)
         let flk: f32 = (pg_i % 5).to_f32() * 1.25
         let base_r: f32 = 10.5 + (pg_i % 3).to_f32() * 5.5
-        let px: f32 = cos_f32(flk) * base_r + state_rand_range(mut state, -3.5, 3.5)
-        let pz: f32 = sin_f32(flk) * base_r + state_rand_range(mut state, -3.5, 3.5)
-        add_crowd(mut crowd, cr_cur, clamp_f32(px, -31.0, 31.0), clamp_f32(pz, -31.0, 31.0), CK_PIGEON, state_rand(mut state) * TAU, pack_rgba(148, 162, 184), 0.0)
-        cr_cur += 1
-        pg_i += 1
+        let px: f32 = cos_f32(flk) * base_r + (-3.5 + r1 * 7.0)
+        let pz: f32 = sin_f32(flk) * base_r + (-3.5 + r2 * 7.0)
+        add_crowd(mut f, cr_cur, clamp_f32(px, -31.0, 31.0), clamp_f32(pz, -31.0, 31.0), CK_PIGEON, r3 * TAU, pack_rgba(148, 162, 184), 0.0)
+        cr_cur += 1; pg_i += 1
     }
-    let dg_i: u64 = 0
-    while dg_i < 40 {
-        let a: f32 = (dg_i.to_f32() / 40.0) * TAU * 2.0 + state_rand(mut state) * 0.5
-        let r: f32 = 8.0 + state_rand(mut state) * 23.0
-        let dcol: u32 = match (dg_i % 5) {
-            0 => pack_rgba(218, 168, 92),
-            1 => pack_rgba(198, 134, 72),
-            2 => pack_rgba(128, 84, 52),
-            3 => pack_rgba(242, 234, 220),
-            _ => pack_rgba(68, 60, 56),
-        }
-        add_crowd(mut crowd, cr_cur, cos_f32(a) * r, sin_f32(a) * r, CK_DOG, state_rand(mut state) * TAU, dcol, 0.0)
-        cr_cur += 1
-        dg_i += 1
-    }
+    cr_cur = add_park_spiral(mut f, cr_cur, 40, 2.0, 8.0, 23.0, CK_DOG, true)
 
     // 6b) Boulevard Sidewalks across ALL 16 roads: 1,920 villagers + 192 dogs = 2,112
     let sr_i: u32 = 0
@@ -648,33 +485,15 @@ pub fn build_world(
             let sd_i: u32 = 0
             while sd_i < 2 {
                 let side: f32 = if sd_i == 0 { 7.4 } else { -7.4 }
+                let home_ax: f32 = if ax == 0 { 1.0 } else { 2.0 }
                 let k: u32 = 0
-                while k < 30 {
-                    let raw_a: f32 = -342.0 + k.to_f32() * 23.5 + state_rand_range(mut state, -3.0, 3.0)
-                    let along: f32 = clear_intersection_1d(raw_a)
-                    let px: f32 = if ax == 0 { along } else { rc + side }
-                    let pz: f32 = if ax == 0 { rc + side } else { along }
-                    let home_ax: f32 = if ax == 0 { 1.0 } else { 2.0 }
-                    add_crowd(mut crowd, cr_cur, px, pz, CK_PED, state_rand(mut state) * TAU, palette_shirt(cr_cur.to_u32()), home_ax)
-                    cr_cur += 1
-                    k += 1
-                }
-                let dk: u32 = 0
-                while dk < 3 {
-                    let raw_d: f32 = -280.0 + dk.to_f32() * 280.0 + state_rand_range(mut state, -40.0, 40.0)
-                    let along_d: f32 = clear_intersection_1d(raw_d)
-                    let dpx: f32 = if ax == 0 { along_d } else { rc + side }
-                    let dpz: f32 = if ax == 0 { rc + side } else { along_d }
-                    let dcol: u32 = match (cr_cur % 5) {
-                        0 => pack_rgba(218, 168, 92),
-                        1 => pack_rgba(198, 134, 72),
-                        2 => pack_rgba(128, 84, 52),
-                        3 => pack_rgba(242, 234, 220),
-                        _ => pack_rgba(68, 60, 56),
-                    }
-                    add_crowd(mut crowd, cr_cur, dpx, dpz, CK_DOG, state_rand(mut state) * TAU, dcol, if ax == 0 { 1.0 } else { 2.0 })
-                    cr_cur += 1
-                    dk += 1
+                while k < 33 {
+                    let r1: f32 = state_rand(mut f); let r2: f32 = state_rand(mut f)
+                    let raw_a: f32 = if k < 30 { -342.0 + k.to_f32() * 23.5 + (-3.0 + r1 * 6.0) } else { -280.0 + (k - 30).to_f32() * 280.0 + (-40.0 + r1 * 80.0) }
+                    let (px, pz) = swap_xz(ax == 0, clear_intersection_1d(raw_a), rc + side)
+                    let ck_s: u32 = if k < 30 { CK_PED } else { CK_DOG }
+                    add_crowd(mut f, cr_cur, px, pz, ck_s, r2 * TAU, crowd_col(ck_s, cr_cur), home_ax)
+                    cr_cur += 1; k += 1
                 }
                 sd_i += 1
             }
@@ -683,112 +502,53 @@ pub fn build_world(
         sr_i += 1
     }
 
-    // 6c) Suburban Front Yards, Corners & Plazas (580 peds + 110 dogs + 50 geese + 60 pigeons = 800)
-    let sub_i: u64 = 0
-    while sub_i < 800 {
-        let bx_s: u32 = 4 + (sub_i % 7).to_u32()
-        let bz_s: u32 = 4 + ((sub_i / 7) % 7).to_u32()
-        if bx_s == 7 && bz_s == 7 { bx_s = 6 }
-        let bcx: f32 = block_coord(bx_s)
-        let bcz: f32 = block_coord(bz_s)
-        let edge: u32 = (sub_i % 4).to_u32()
-        let px: f32 = bcx + (match edge { 0 => -13.2, 1 => 13.2, _ => state_rand_range(mut state, -12.0, 12.0) })
-        let pz: f32 = bcz + (match edge { 2 => -13.2, 3 => 13.2, _ => state_rand_range(mut state, -12.0, 12.0) })
-        if sub_i < 580 {
-            add_crowd(mut crowd, cr_cur, px, pz, CK_PED, state_rand(mut state) * TAU, palette_shirt(sub_i.to_u32()), 3.0)
-        } else if sub_i < 690 {
-            let dcol: u32 = match (sub_i % 5) {
-                0 => pack_rgba(218, 168, 92),
-                1 => pack_rgba(198, 134, 72),
-                2 => pack_rgba(128, 84, 52),
-                3 => pack_rgba(242, 234, 220),
-                _ => pack_rgba(68, 60, 56),
-            }
-            add_crowd(mut crowd, cr_cur, px, pz, CK_DOG, state_rand(mut state) * TAU, dcol, 3.0)
-        } else if sub_i < 740 {
-            add_crowd(mut crowd, cr_cur, px, pz, CK_GOOSE, state_rand(mut state) * TAU, pack_rgba(248, 248, 242), 3.0)
+    // 6c+6d+6e) Suburban Front Yards (800) + Midtown/Downtown Plazas (438) + Golden Beach (100) = 1,338
+    let ci_w: u64 = 0
+    while ci_w < 1338 {
+        let px: f32 = 0.0; let pz: f32 = 0.0; let ck_w: u32 = CK_PED; let col_w: u32 = 0
+        if ci_w < 800 {
+            let bx_s: u32 = 4 + (ci_w % 7).to_u32()
+            let bz_s: u32 = 4 + ((ci_w / 7) % 7).to_u32()
+            if bx_s == 7 && bz_s == 7 { bx_s = 6 }
+            let bcx: f32 = block_coord(bx_s); let bcz: f32 = block_coord(bz_s)
+            let edge: u32 = (ci_w % 4).to_u32()
+            px = bcx + (if edge == 0 { -13.2 } else if edge == 1 { 13.2 } else { -12.0 + state_rand(mut f) * 24.0 })
+            pz = bcz + (if edge == 2 { -13.2 } else if edge == 3 { 13.2 } else { -12.0 + state_rand(mut f) * 24.0 })
+            ck_w = if ci_w < 580 { CK_PED } else if ci_w < 690 { CK_DOG } else if ci_w < 740 { CK_GOOSE } else { CK_PIGEON }
+            col_w = crowd_col(ck_w, ci_w)
+        } else if ci_w < 1238 {
+            let dt_i: u64 = ci_w - 800
+            let ring_idx: u32 = (dt_i % 4).to_u32()
+            let b_pos: u32 = if ring_idx < 2 { ring_idx + 1 } else { ring_idx + 10 }
+            let (bcx, bcz) = swap_xz((dt_i & 1) == 0, block_coord(b_pos), block_coord((dt_i / 4 % 15).to_u32()))
+            px = bcx + (if (dt_i & 2) == 0 { -13.0 } else { 13.0 })
+            pz = bcz + (-12.0 + state_rand(mut f) * 24.0)
+            ck_w = if dt_i < 320 { CK_PED } else { CK_PIGEON }
+            col_w = crowd_col(ck_w, dt_i + 2)
         } else {
-            add_crowd(mut crowd, cr_cur, px, pz, CK_PIGEON, state_rand(mut state) * TAU, pack_rgba(148, 162, 184), 3.0)
+            let bc_i: u64 = ci_w - 1238
+            let side: u32 = (bc_i % 4).to_u32()
+            let along: f32 = -340.0 + state_rand(mut f) * 680.0
+            let b_dist: f32 = (if (side & 1) == 0 { 1.0 } else { -1.0 }) * (376.0 + state_rand(mut f) * 14.0)
+            let (bx_b, bz_b) = swap_xz(side < 2, b_dist, along)
+            px = bx_b; pz = bz_b
+            ck_w = if bc_i < 60 { CK_PED } else if bc_i < 85 { CK_GOOSE } else { CK_DOG }
+            col_w = if ck_w == CK_DOG { pack_rgba(218, 168, 92) } else { crowd_col(ck_w, bc_i + 5) }
         }
-        cr_cur += 1
-        sub_i += 1
+        add_crowd(mut f, cr_cur, px, pz, ck_w, state_rand(mut f) * TAU, col_w, 3.0)
+        cr_cur += 1; ci_w += 1
     }
 
-    // 6d) Midtown & Downtown Plazas (320 commuters + 118 pigeons = 438)
-    let dt_i: u64 = 0
-    while dt_i < 438 {
-        let ring_idx: u32 = (dt_i % 4).to_u32()
-        let b_pos: u32 = match ring_idx { 0 => 1, 1 => 2, 2 => 12, _ => 13 }
-        let b_oth: u32 = (dt_i / 4 % 15).to_u32()
-        let swap: bool = (dt_i & 1) == 0
-        let bcx: f32 = block_coord(if swap { b_pos } else { b_oth })
-        let bcz: f32 = block_coord(if swap { b_oth } else { b_pos })
-        let px: f32 = bcx + (if (dt_i & 2) == 0 { -13.0 } else { 13.0 })
-        let pz: f32 = bcz + state_rand_range(mut state, -12.0, 12.0)
-        if dt_i < 320 {
-            add_crowd(mut crowd, cr_cur, px, pz, CK_PED, state_rand(mut state) * TAU, palette_shirt(dt_i.to_u32() + 2), 3.0)
-        } else {
-            add_crowd(mut crowd, cr_cur, px, pz, CK_PIGEON, state_rand(mut state) * TAU, pack_rgba(148, 162, 184), 3.0)
-        }
-        cr_cur += 1
-        dt_i += 1
-    }
-
-    // 6e) Golden Beach & Boardwalk (60 beachgoers + 25 coastal geese + 15 beach dogs = 100)
-    let bc_i: u64 = 0
-    while bc_i < 100 {
-        let side: u32 = (bc_i % 4).to_u32()
-        let along: f32 = state_rand_range(mut state, -340.0, 340.0)
-        let b_dist: f32 = 376.0 + state_rand(mut state) * 14.0
-        let px: f32 = match side { 0 => b_dist, 1 => -b_dist, _ => along }
-        let pz: f32 = match side { 2 => b_dist, 3 => -b_dist, _ => along }
-        if bc_i < 60 {
-            add_crowd(mut crowd, cr_cur, px, pz, CK_PED, state_rand(mut state) * TAU, palette_shirt(bc_i.to_u32() + 5), 3.0)
-        } else if bc_i < 85 {
-            add_crowd(mut crowd, cr_cur, px, pz, CK_GOOSE, state_rand(mut state) * TAU, pack_rgba(248, 248, 242), 3.0)
-        } else {
-            add_crowd(mut crowd, cr_cur, px, pz, CK_DOG, state_rand(mut state) * TAU, pack_rgba(218, 168, 92), 3.0)
-        }
-        cr_cur += 1
-        bc_i += 1
-    }
-
-    // === 7) Sleek initial Gargantua accretion sparks (1,200 pts) ===
-    let hx: f32 = state[ST_HX]
-    let hz: f32 = state[ST_HZ]
-    let hr: f32 = state[ST_RADIUS]
-    let ai: u64 = 0
-    while ai < 1200 {
-        let is_arch: bool = (ai % 6) == 0
-        let a: f32 = state_rand(mut state) * TAU
-        let ring: f32 = hr * (1.06 + state_rand(mut state) * 0.44)
-        let spd: f32 = (3.0 + state_rand(mut state) * 3.8) / sqrt_f32(ring / hr)
-        p_pos[P_OFF_X + ai] = hx + cos_f32(a) * ring
-        p_pos[P_OFF_Y + ai] = if is_arch { sin_f32(a) * ring * 0.85 } else { hr * 0.14 }
-        p_pos[P_OFF_Z + ai] = hz + sin_f32(a) * ring
-        p_vel[P_OFF_X + ai] = ring / hr
-        p_vel[P_OFF_Y + ai] = a
-        p_vel[P_OFF_Z + ai] = spd
-        let tone: f32 = state_rand(mut state)
-        p_col[ai] = if tone > 0.65 {
-            pack_rgba(255, 232, 132)
-        } else if tone > 0.25 {
-            pack_rgba(255, 92, 28)
-        } else {
-            pack_rgba(220, 22, 46)
-        }
-        p_meta[ai] = pack_meta(PK_ACCRETION, if is_arch { 1 } else { 0 }, 255, PF_EMISSIVE)
-        ai += 1
-    }
-
-    state[ST_PROP_COUNT] = pr_cur.to_f32()
-    state[ST_BLDG_COUNT] = bl_cur.to_f32()
-    state[ST_VEH_COUNT] = vh_cur.to_f32()
-    state[ST_CROWD_COUNT] = cr_cur.to_f32()
-    state[ST_DYN_CURSOR] = 1200.0
-    state[ST_ACTIVE_PTS] = 1200.0
-    state[ST_ACC_COUNT] = 1200.0
+    // === 7) Initial live dynamic particle cursor ===
+    if f.len() < 256 { return }
+    f[ST_PROP_COUNT] = pr_cur.to_f32()
+    f[ST_BLDG_COUNT] = bl_cur.to_f32()
+    f[ST_VEH_COUNT] = vh_cur.to_f32()
+    f[ST_CROWD_COUNT] = cr_cur.to_f32()
+    f[ST_DYN_CURSOR] = 1200.0
+    f[ST_ACTIVE_PTS] = 1200.0
+    f[ST_ACC_COUNT] = 1200.0
 
     // Guarantee zero pedestrians or animals spawn clipping inside any building, car, or prop!
-    enforce_initial_crowd_clearance(mut crowd, cr_cur, bldgs, bl_cur, vehs, vh_cur, props, pr_cur)
+    enforce_initial_crowd_clearance(mut f, cr_cur, bl_cur, vh_cur, pr_cur)
 }

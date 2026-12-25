@@ -1,122 +1,61 @@
 namespace blood_horizon
 
 @export("bh_init")
-pub fn bh_init(
-    mut state: [f32],
-    mut p_pos: [f32],
-    mut p_vel: [f32],
-    mut p_col: [u32],
-    mut p_meta: [u32],
-    mut crowd: [f32],
-    mut vehs: [f32],
-    mut bldgs: [f32],
-    mut props: [f32],
-    mut chunks: [f32],
-    mut blood_grid: [f32],
-    mut audio_state: [f32],
-    seed: u32,
-    wasm_kb: u32,
-) -> u32 {
+@overflow(wrap)
+pub fn bh_init(mut f: [f32], mut u: [u32], seed: u32, wasm_kb: u32) -> u32 {
+    if f.len() < F_MEM_LEN || u.len() < U_MEM_LEN { return 0 }
     let i: u64 = 0
-    while i < state.len() {
-        state[i] = 0.0
+    while i < OFF_ZBUF {
+        f[i] = 0.0
         i += 1
     }
-    let ci: u64 = 0
-    while ci < chunks.len() {
-        chunks[ci] = 0.0
-        ci += 1
-    }
     let actual_seed: u32 = if seed == 0 { 0x1357_9BDF } else { seed }
-    state[ST_RNG] = std.f32.from_bits(actual_seed)
-    state[ST_NOISE_SEED] = std.f32.from_bits(actual_seed ^ 0x5A3C_91E7)
-    state[ST_RADIUS] = R_START
-    state[ST_TARGET_RADIUS] = R_START
-    state[ST_CAM_DIST] = 20.0
-    state[ST_TIME_SCALE] = 1.0
-    state[ST_TIER] = 1.0
-    state[ST_MULT] = 1.0
-    state[ST_MAX_MULT] = 1.0
-    state[ST_PHASE] = PHASE_TITLE.to_f32()
-    state[ST_HX] = 0.0
-    state[ST_HZ] = 7.5
-    state[ST_CAM_X] = 0.0
-    state[ST_CAM_Z] = 7.5
-    state[ST_WASM_KB] = wasm_kb.to_f32()
-    state[ST_IMPACT_FLASH_AT] = -10.0
+    f[ST_RNG] = std.f32.from_bits(actual_seed)
+    f[ST_NOISE_SEED] = std.f32.from_bits(actual_seed ^ 0x5A3C_91E7)
+    f[ST_RADIUS] = R_START
+    f[ST_TARGET_RADIUS] = R_START
+    f[ST_CAM_DIST] = 20.0
+    f[ST_TIME_SCALE] = 1.0
+    f[ST_TIER] = 1.0
+    f[ST_MULT] = 1.0
+    f[ST_MAX_MULT] = 1.0
+    f[ST_PHASE] = PHASE_TITLE.to_f32()
+    f[ST_HX] = 0.0
+    f[ST_HZ] = 7.5
+    f[ST_CAM_X] = 0.0
+    f[ST_CAM_Z] = 7.5
+    f[ST_WASM_KB] = wasm_kb.to_f32()
+    f[ST_IMPACT_FLASH_AT] = -10.0
+    f[ST_BLD_MIN_X] = 10000.0
+    f[ST_BLD_MAX_X] = -10000.0
+    f[ST_BLD_MIN_Z] = 10000.0
+    f[ST_BLD_MAX_Z] = -10000.0
 
-    init_audio(mut audio_state, seed)
-    build_world(mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta, mut crowd, mut vehs, mut bldgs, mut props, mut blood_grid)
-    state[ST_CROWD_COUNT].to_u32()
+    init_audio(mut f, seed)
+    build_world(mut f, mut u)
+    f[ST_CROWD_COUNT].to_u32()
 }
 
 @export("bh_tick")
-pub fn bh_tick(
-    mut state: [f32],
-    mut p_pos: [f32],
-    mut p_vel: [f32],
-    mut p_col: [u32],
-    mut p_meta: [u32],
-    mut crowd: [f32],
-    mut vehs: [f32],
-    mut bldgs: [f32],
-    mut props: [f32],
-    mut chunks: [f32],
-    mut blood_grid: [f32],
-    mut swallow_log: [u32],
-    mut pile_h: [f32],
-    mut fb_raw: [u32],
-    mut fb: [u32],
-    mut zbuf: [f32],
-    input_mask: u32,
-    move_dx: f32,
-    move_dy: f32,
-    dt: f32,
-) -> u32 {
+@overflow(wrap)
+pub fn bh_tick(mut f: [f32], mut u: [u32], input_mask: u32, move_dx: f32, move_dy: f32, dt: f32) -> u32 {
+    if f.len() < F_MEM_LEN || u.len() < U_MEM_LEN { return 0 }
     if (input_mask & IN_MUTE) != 0 {
-        state[ST_MUTED] = if state[ST_MUTED] > 0.5 { 0.0 } else { 1.0 }
+        f[ST_MUTED] = if f[ST_MUTED] > 0.5 { 0.0 } else { 1.0 }
     }
-    step_sim(
-        mut state, mut p_pos, mut p_vel, mut p_col, mut p_meta,
-        mut crowd, mut vehs, mut bldgs, mut props, mut chunks, mut blood_grid,
-        mut swallow_log, mut pile_h, input_mask, move_dx, move_dy, dt,
-    )
-    render_frame(
-        mut state, p_pos, p_vel, p_col, p_meta,
-        crowd, vehs, bldgs, props, chunks, blood_grid, pile_h,
-        mut fb_raw, mut fb, mut zbuf,
-    )
-    state[ST_ACTIVE_PTS].to_u32()
+    step_sim(mut f, mut u, input_mask, move_dx, move_dy, dt)
+    render_frame(mut f, mut u)
+    f[ST_ACTIVE_PTS].to_u32()
 }
 
 @export("bh_audio")
-pub fn bh_audio(mut state: [f32], mut audio_state: [f32], mut out_pcm: [f32]) -> u32 {
-    render_audio(mut state, mut audio_state, mut out_pcm)
+@overflow(wrap)
+pub fn bh_audio(mut f: [f32], out_len: u32) -> u32 {
+    render_audio(mut f, out_len)
 }
 
 @export("bh_root")
 pub fn root(flag: u32) -> u32 {
-    if flag == 0xB100_D001 {
-        let a: [f32; 1] = [0.0]
-        let b: [f32; 1] = [0.0]
-        let c: [f32; 1] = [0.0]
-        let d: [f32; 1] = [0.0]
-        let e: [f32; 1] = [0.0]
-        let f: [f32; 1] = [0.0]
-        let g: [f32; 1] = [0.0]
-        let ch: [f32; 1] = [0.0]
-        let h: [f32; 1] = [0.0]
-        let k: [f32; 1] = [0.0]
-        let l: [f32; 1] = [0.0]
-        let m: [f32; 1] = [0.0]
-        let u1: [u32; 1] = [0]
-        let u2: [u32; 1] = [0]
-        let u3: [u32; 1] = [0]
-        let u4: [u32; 1] = [0]
-        let u5: [u32; 1] = [0]
-        let _ = bh_init(mut a, mut b, mut c, mut u1, mut u2, mut d, mut e, mut f, mut g, mut ch, mut h, mut k, 1, 80)
-        let _ = bh_tick(mut a, mut b, mut c, mut u1, mut u2, mut d, mut e, mut f, mut g, mut ch, mut h, mut u3, mut l, mut u4, mut u5, mut m, 0, 0.0, 0.0, 0.016)
-        let _ = bh_audio(mut a, mut k, mut l)
-    }
+    let _ = flag
     0xB100_D001
 }

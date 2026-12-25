@@ -1,39 +1,40 @@
 namespace blood_horizon
 
-// Fixed tilted top-down camera pitch (~52 deg down) & telephoto miniature-diorama focal length (zero wide-FOV lamp lean!)
+// Fixed tilted top-down camera pitch (~52 deg down) & telephoto miniature-diorama focal length
 pub const CAM_COS_P: f32 = 0.61566
 pub const CAM_SIN_P: f32 = 0.78801
 pub const CAM_FOCAL: f32 = 648.0
 
-/// Smooth curved 3D vertex spaghettification toward the black hole!
-pub fn warp_spaghetti(
-    wx: f32,
-    wy: f32,
-    wz: f32,
-    hx: f32,
-    hz: f32,
-    hr: f32,
-    spag: f32,
-) -> (f32, f32, f32) {
+// Constant hexagon / octagon cos & sin tables (zero trig calls per sphere, frustum, dome, or umbrella!)
+const HEX_C: [f32; 7] = [1.0, 0.5, -0.5, -1.0, -0.5, 0.5, 1.0]
+const HEX_S: [f32; 7] = [0.0, 0.8660254, 0.8660254, 0.0, -0.8660254, -0.8660254, 0.0]
+const OCT_C: [f32; 9] = [1.0, 0.70710678, 0.0, -0.70710678, -1.0, -0.70710678, 0.0, 0.70710678, 1.0]
+const OCT_S: [f32; 9] = [0.0, 0.70710678, 1.0, 0.70710678, 0.0, -0.70710678, -1.0, -0.70710678, 0.0]
+
+/// Smooth curved 3D vertex spaghettification toward the black hole (reads hole & spag from `state`)!
+@overflow(wrap)
+pub fn warp_spaghetti_st(f: [f32], wx: f32, wy: f32, wz: f32) -> (f32, f32, f32) {
+    if f.len() < 256 { return (wx, wy, wz) }
+    let spag: f32 = f[ST_RC_SPAG]
     if spag <= 0.001 {
         return (wx, wy, wz)
     }
+    let hx: f32 = f[ST_HX]
+    let hz: f32 = f[ST_HZ]
+    let hr: f32 = f[ST_RADIUS]
     let dx: f32 = hx - wx
     let dz: f32 = hz - wz
     let d: f32 = sqrt_f32(dx * dx + dz * dz) + 0.05
-    let inv_d: f32 = 1.0 / d
     let pull_t: f32 = clamp_f32(spag * (0.22 + 0.92 / (0.75 + d / max_f32(1.0, hr * 1.5))), 0.0, 0.78)
     let swirl: f32 = pull_t * pull_t * 1.35
     let cs: f32 = cos_f32(swirl)
     let sn: f32 = sin_f32(swirl)
     let rx: f32 = dx * cs - dz * sn
     let rz: f32 = dx * sn + dz * cs
-    // Lean top vertices dramatically into the chasm while preserving solid 3D architectural thickness!
     let h_lean: f32 = clamp_f32(1.0 + max_f32(0.0, wy) * 0.068 * spag, 1.0, 2.65)
     let nx: f32 = wx + rx * pull_t * 0.62 * h_lean
     let nz: f32 = wz + rz * pull_t * 0.62 * h_lean
     let ny: f32 = wy * (1.0 - pull_t * 0.20) - pull_t * pull_t * (1.8 + hr * 0.26)
-    let _ = inv_d
     (nx, ny, nz)
 }
 
@@ -47,123 +48,61 @@ pub fn to_cam_space(wx: f32, wy: f32, wz: f32, cam_x: f32, cam_y: f32, cam_z: f3
     (px, cy, cz)
 }
 
-/// Z-buffered, near-plane-clipped, flat-shaded 3D software triangle rasterizer!
-pub fn draw_tri_world(
-    mut fb_raw: [u32],
-    mut zbuf: [f32],
-    mut state: [f32],
-    x0: f32,
-    y0: f32,
-    z0: f32,
-    x1: f32,
-    y1: f32,
-    z1: f32,
-    x2: f32,
-    y2: f32,
-    z2: f32,
+/// Perspective frustum test returning camera depth `cz` (or `-1.0` if culled).
+pub fn frustum_cz(ox: f32, oy: f32, oz: f32, rad_xy: f32, half_h: f32, cam_x: f32, cam_y: f32, cam_z: f32) -> f32 {
+    let (cx, cy, cz) = to_cam_space(ox, oy + half_h, oz, cam_x, cam_y, cam_z)
+    let br: f32 = max_f32(rad_xy, half_h) * 1.48 + 1.5
+    let z_max: f32 = cz + br
+    if z_max < 0.65 { return -1.0 }
+    if abs_f32(cx) > z_max * 0.76 + br { return -1.0 }
+    if abs_f32(cy) > z_max * 0.44 + br { return -1.0 }
+    if cz < 0.8 { 0.8 } else { cz }
+}
+
+/// Compute flat-shaded face color (warm golden sun + cool sky bounce + fog + cosmic event-horizon swallowing).
+@overflow(wrap)
+priv fn shade_face_world(
+    f: [f32],
+    x0: f32, y0: f32, z0: f32,
+    x1: f32, y1: f32, z1: f32,
+    x2: f32, y2: f32, z2: f32,
+    mx_t: f32, my_t: f32, mz_t: f32,
+    avg_z: f32,
     base_col: u32,
-    fog_col: u32,
-    cam_x: f32,
-    cam_y: f32,
-    cam_z: f32,
-    cam_dist: f32,
     is_emissive: bool,
-) {
-    let (cx0, cy0, cz0) = to_cam_space(x0, y0, z0, cam_x, cam_y, cam_z)
-    let (cx1, cy1, cz1) = to_cam_space(x1, y1, z1, cam_x, cam_y, cam_z)
-    let (cx2, cy2, cz2) = to_cam_space(x2, y2, z2, cam_x, cam_y, cam_z)
-    let z_near: f32 = 0.65
-    if cz0 < z_near || cz1 < z_near || cz2 < z_near {
-        return
-    }
-    let half_w: f32 = FB_W.to_f32() * 0.5
-    let half_h: f32 = FB_H.to_f32() * 0.5
-    let iz0: f32 = 1.0 / cz0
-    let iz1: f32 = 1.0 / cz1
-    let iz2: f32 = 1.0 / cz2
-    // Crisp subpixel-accurate 3D projection (clean Donut County / Untitled Goose Game silhouettes!)
-    let sx0: f32 = half_w + cx0 * CAM_FOCAL * iz0
-    let sy0: f32 = half_h - cy0 * CAM_FOCAL * iz0
-    let sx1: f32 = half_w + cx1 * CAM_FOCAL * iz1
-    let sy1: f32 = half_h - cy1 * CAM_FOCAL * iz1
-    let sx2: f32 = half_w + cx2 * CAM_FOCAL * iz2
-    let sy2: f32 = half_h - cy2 * CAM_FOCAL * iz2
-
-    let area: f32 = (sx1 - sx0) * (sy2 - sy0) - (sx2 - sx0) * (sy1 - sy0)
-    if abs_f32(area) < 0.25 {
-        return
-    }
-
-    let min_x_f: f32 = min_f32(sx0, min_f32(sx1, sx2))
-    let max_x_f: f32 = max_f32(sx0, max_f32(sx1, sx2))
-    let min_y_f: f32 = min_f32(sy0, min_f32(sy1, sy2))
-    let max_y_f: f32 = max_f32(sy0, max_f32(sy1, sy2))
-    let w_i: i32 = FB_W.to_i32()
-    let h_i: i32 = FB_H.to_i32()
-    if max_x_f < 0.0 || min_x_f >= w_i.to_f32() || max_y_f < 0.0 || min_y_f >= h_i.to_f32() {
-        return
-    }
-
-    let x0_i: i32 = clamp_f32(min_x_f, 0.0, (w_i - 1).to_f32()).to_i32()
-    let x1_i: i32 = clamp_f32(max_x_f, 0.0, (w_i - 1).to_f32()).to_i32()
-    let y0_i: i32 = clamp_f32(min_y_f, 0.0, (h_i - 1).to_f32()).to_i32()
-    let y1_i: i32 = clamp_f32(max_y_f, 0.0, (h_i - 1).to_f32()).to_i32()
-
-    // World-space camera-aligned face normal: warm golden sun + cool sky-blue ambient bounce!
+) -> u32 {
+    if f.len() < 256 { return base_col }
     let col: u32 = base_col
     if !is_emissive {
-        let e1x: f32 = x1 - x0
-        let e1y: f32 = y1 - y0
-        let e1z: f32 = z1 - z0
-        let e2x: f32 = x2 - x0
-        let e2y: f32 = y2 - y0
-        let e2z: f32 = z2 - z0
+        let e1x: f32 = x1 - x0; let e1y: f32 = y1 - y0; let e1z: f32 = z1 - z0
+        let e2x: f32 = x2 - x0; let e2y: f32 = y2 - y0; let e2z: f32 = z2 - z0
         let nx: f32 = e1y * e2z - e1z * e2y
         let ny: f32 = e1z * e2x - e1x * e2z
         let nz: f32 = e1x * e2y - e1y * e2x
-        // Flip normal to face outward toward the camera
-        let vcx: f32 = cam_x - x0
-        let vcy: f32 = cam_y - y0
-        let vcz: f32 = cam_z - z0
-        if nx * vcx + ny * vcy + nz * vcz < 0.0 {
-            nx = -nx
-            ny = -ny
-            nz = -nz
+        if nx * (f[ST_RC_CX] - x0) + ny * (f[ST_RC_CY] - y0) + nz * (f[ST_RC_CZ] - z0) < 0.0 {
+            nx = -nx; ny = -ny; nz = -nz
         }
         let inv_n: f32 = 1.0 / (sqrt_f32(nx * nx + ny * ny + nz * nz) + 0.0001)
-        nx *= inv_n
-        ny *= inv_n
-        nz *= inv_n
-        // Cozy storybook diorama lighting: crisp warm golden sun + cool sky-blue shadow bounce!
+        nx *= inv_n; ny *= inv_n; nz *= inv_n
         let ndl: f32 = nx * -0.52 + ny * 0.74 + nz * -0.42
-        let diff: f32 = clamp_f32((ndl + 0.25) / 1.25, 0.0, 1.0)
+        let diff: f32 = clamp_f32((ndl + 0.25) * 0.8, 0.0, 1.0)
         let lit: f32 = 0.62 + diff * 0.56
-        if ny < -0.25 {
-            lit *= 0.78
-        } else if ny > 0.65 {
-            lit *= 1.08
-        }
+        if ny < -0.25 { lit *= 0.78 } else if ny > 0.65 { lit *= 1.08 }
         col = scale_rgba(base_col, clamp_f32(lit, 0.48, 1.26))
         if ndl > 0.20 {
             col = lerp_rgba(col, pack_rgba(255, 244, 212), (ndl - 0.20) * 0.22)
         } else if ndl < 0.05 {
             col = lerp_rgba(col, pack_rgba(98, 134, 198), clamp_f32((0.05 - ndl) * 0.36, 0.0, 0.34))
         }
-        let avg_z: f32 = (cz0 + cz1 + cz2) * 0.333333
+        let cam_dist: f32 = f[ST_CAM_DIST]
         let fog_t: f32 = clamp_f32((avg_z - cam_dist * 1.15) / (cam_dist * 2.9), 0.0, 0.48)
         if fog_t > 0.02 {
-            col = lerp_rgba(col, fog_col, fog_t)
+            col = lerp_rgba(col, std.f32.to_bits(f[ST_RC_FOG]), fog_t)
         }
     }
-    // Universal Cosmic Event-Horizon Light-Swallowing: outside the lip stays crisp sunlit;
-    // as ANY plunging pedestrian, car, debris chunk, or skyscraper slab crosses INSIDE the event horizon (d_eh < hr)
-    // OR drops below ground (y < 0.08), light is rapidly swallowed through a subtle violet-crimson rim into pitch-black abyss!
-    let hx_e: f32 = state[ST_HX]
-    let hz_e: f32 = state[ST_HZ]
-    let hr_e: f32 = max_f32(0.8, state[ST_RADIUS])
-    let mx_t: f32 = (x0 + x1 + x2) * 0.333333
-    let my_t: f32 = (y0 + y1 + y2) * 0.333333
-    let mz_t: f32 = (z0 + z1 + z2) * 0.333333
+    let hx_e: f32 = f[ST_HX]
+    let hz_e: f32 = f[ST_HZ]
+    let hr_e: f32 = max_f32(0.8, f[ST_RADIUS])
     let dx_eh: f32 = mx_t - hx_e
     let dz_eh: f32 = mz_t - hz_e
     let d2_eh: f32 = dx_eh * dx_eh + dz_eh * dz_eh
@@ -175,91 +114,169 @@ pub fn draw_tri_world(
         let vert_in: f32 = clamp_f32((0.08 - my_t) / max_f32(0.90, hr_e * 0.28), 0.0, 1.0)
         let swallow_k: f32 = clamp_f32(max_f32(rad_in * h_damp, vert_in), 0.0, 0.95)
         if swallow_k > 0.02 {
-            // Crisp cosmic violet-crimson grazing rim-light right as wreckage crosses the event horizon, then pure abyssal swallow!
             let void_tint: u32 = if swallow_k < 0.36 { pack_rgba(84, 18, 108) } else { pack_rgba(4, 1, 9) }
             let rim_lift: f32 = if swallow_k > 0.14 && swallow_k < 0.48 { 0.78 } else { 1.0 }
             col = lerp_rgba(col, void_tint, swallow_k * rim_lift)
         }
     }
+    col
+}
 
-    let inv_area: f32 = 1.0 / area
-    let sign: f32 = if area > 0.0 { 1.0 } else { -1.0 }
-    let inv_a_s: f32 = inv_area * sign
+/// Exact scanline-span inverse-Z triangle rasterizer (zero empty bbox pixels, minimal inner loop).
+@overflow(wrap)
+priv fn raster_tri_2d(
+    mut u: [u32],
+    mut f: [f32],
+    sx0: f32, sy0: f32, iz0: f32,
+    sx1: f32, sy1: f32, iz1: f32,
+    sx2: f32, sy2: f32, iz2: f32,
+    col: u32,
+) -> bool {
+    if u.len() < FB_PIXELS || f.len() < OFF_ZBUF + FB_PIXELS { return false }
+    let x0: f32 = sx0; let y0: f32 = sy0; let z0: f32 = iz0
+    let x1: f32 = sx1; let y1: f32 = sy1; let z1: f32 = iz1
+    let x2: f32 = sx2; let y2: f32 = sy2; let z2: f32 = iz2
+    if y0 > y1 { let tx: f32 = x0; x0 = x1; x1 = tx; let ty: f32 = y0; y0 = y1; y1 = ty; let tz: f32 = z0; z0 = z1; z1 = tz }
+    if y1 > y2 { let tx: f32 = x1; x1 = x2; x2 = tx; let ty: f32 = y1; y1 = y2; y2 = ty; let tz: f32 = z1; z1 = z2; z2 = tz }
+    if y0 > y1 { let tx: f32 = x0; x0 = x1; x1 = tx; let ty: f32 = y0; y0 = y1; y1 = ty; let tz: f32 = z0; z0 = z1; z1 = tz }
+    if y2 < 0.5 || y0 >= 539.5 { return false }
+    if max_f32(x0, max_f32(x1, x2)) < 0.5 || min_f32(x0, min_f32(x1, x2)) >= 959.5 { return false }
+    let det: f32 = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0)
+    if abs_f32(det) < 0.25 { return false }
 
-    let e0_dx: f32 = (sx2 - sx1) * sign
-    let e0_dy: f32 = (sy2 - sy1) * sign
-    let e1_dx: f32 = (sx0 - sx2) * sign
-    let e1_dy: f32 = (sy0 - sy2) * sign
-    let e2_dx: f32 = (sx1 - sx0) * sign
-    let e2_dy: f32 = (sy1 - sy0) * sign
+    let py0: i32 = max_f32(0.0, std.f32.ceil(y0 - 0.5)).to_i32()
+    let py1: i32 = min_f32(539.0, std.f32.floor(y2 - 0.5)).to_i32()
+    if py0 > py1 { return false }
 
-    let py: i32 = y0_i
-    while py <= y1_i {
+    let inv_y02: f32 = 1.0 / (y2 - y0)
+    let dx02: f32 = (x2 - x0) * inv_y02
+    let diz02: f32 = (z2 - z0) * inv_y02
+    let dx01: f32 = if y1 - y0 > 0.0001 { (x1 - x0) / (y1 - y0) } else { 0.0 }
+    let dx12: f32 = if y2 - y1 > 0.0001 { (x2 - x1) / (y2 - y1) } else { 0.0 }
+    let diz_dx: f32 = ((z1 - z0) * (y2 - y0) - (z2 - z0) * (y1 - y0)) / det
+
+    let py: i32 = py0
+    let row: u64 = py0.to_u64() * FB_W
+    while py <= py1 {
         let pfy: f32 = py.to_f32() + 0.5
-        let pfx0: f32 = x0_i.to_f32() + 0.5
-        let w0: f32 = ((pfy - sy1) * e0_dx - (pfx0 - sx1) * e0_dy)
-        let w1: f32 = ((pfy - sy2) * e1_dx - (pfx0 - sx2) * e1_dy)
-        let w2: f32 = ((pfy - sy0) * e2_dx - (pfx0 - sx0) * e2_dy)
-        let row: u64 = py.to_u64() * FB_W
-        let px: i32 = x0_i
-        while px <= x1_i {
-            if w0 >= 0.0 && w1 >= 0.0 && w2 >= 0.0 {
-                let b0: f32 = w0 * inv_a_s
-                let b1: f32 = w1 * inv_a_s
-                let b2: f32 = w2 * inv_a_s
-                let iz: f32 = b0 * iz0 + b1 * iz1 + b2 * iz2
-                if iz > 0.0001 {
-                    let cz: f32 = 1.0 / iz
-                    let idx: u64 = row + px.to_u64()
-                    if cz < zbuf[idx] {
-                        zbuf[idx] = cz
-                        fb_raw[idx] = col
-                    }
+        let dy0: f32 = pfy - y0
+        let xa: f32 = x0 + dy0 * dx02
+        let xb: f32 = if pfy < y1 { x0 + dy0 * dx01 } else { x1 + (pfy - y1) * dx12 }
+        let xl: f32 = if xa < xb { xa } else { xb }
+        let xr: f32 = if xa < xb { xb } else { xa }
+        let x0_i: i32 = std.f32.ceil(xl - 0.5).to_i32()
+        let x1_i: i32 = std.f32.floor(xr - 0.5).to_i32()
+        if x0_i < 0 { x0_i = 0 }
+        if x1_i > 959 { x1_i = 959 }
+        if x0_i <= x1_i {
+            let iz: f32 = z0 + dy0 * diz02 + (x0_i.to_f32() + 0.5 - xa) * diz_dx
+            let idx: u64 = row + x0_i.to_u64()
+            let idx_end: u64 = row + x1_i.to_u64()
+            while idx <= idx_end {
+                if iz > f[OFF_ZBUF + idx] {
+                    f[OFF_ZBUF + idx] = iz
+                    u[idx] = col
                 }
+                iz += diz_dx
+                idx += 1
             }
-            w0 -= e0_dy
-            w1 -= e1_dy
-            w2 -= e2_dy
-            px += 1
         }
+        row += FB_W
         py += 1
     }
-    state[ST_TRIS_DRAWN] = state[ST_TRIS_DRAWN] + 1.0
+    true
 }
 
-pub fn draw_quad_3d(
-    mut fb_raw: [u32],
-    mut zbuf: [f32],
-    mut state: [f32],
-    x0: f32,
-    y0: f32,
-    z0: f32,
-    x1: f32,
-    y1: f32,
-    z1: f32,
-    x2: f32,
-    y2: f32,
-    z2: f32,
-    x3: f32,
-    y3: f32,
-    z3: f32,
-    col: u32,
-    fog_col: u32,
-    cam_x: f32,
-    cam_y: f32,
-    cam_z: f32,
-    cam_dist: f32,
+/// Shared 3D triangle/quad rasterizer (eliminates duplicate projection, culling & face shading!).
+@overflow(wrap)
+priv fn draw_poly_3d(
+    mut u: [u32],
+    mut f: [f32],
+    x0: f32, y0: f32, z0: f32,
+    x1: f32, y1: f32, z1: f32,
+    x2: f32, y2: f32, z2: f32,
+    x3: f32, y3: f32, z3: f32,
+    base_col: u32,
+    is_emissive: bool,
+    is_quad: bool,
+) {
+    if f.len() < 256 { return }
+    let cam_x: f32 = f[ST_RC_CX]; let cam_y: f32 = f[ST_RC_CY]; let cam_z: f32 = f[ST_RC_CZ]
+    let (cx0, cy0, cz0) = to_cam_space(x0, y0, z0, cam_x, cam_y, cam_z)
+    let (cx1, cy1, cz1) = to_cam_space(x1, y1, z1, cam_x, cam_y, cam_z)
+    let (cx2, cy2, cz2) = to_cam_space(x2, y2, z2, cam_x, cam_y, cam_z)
+    let (cx3, cy3, cz3) = if is_quad { to_cam_space(x3, y3, z3, cam_x, cam_y, cam_z) } else { (cx2, cy2, cz2) }
+    if cz0 < 0.65 || cz1 < 0.65 || cz2 < 0.65 || cz3 < 0.65 { return }
+    let iz0: f32 = 1.0 / cz0; let iz1: f32 = 1.0 / cz1; let iz2: f32 = 1.0 / cz2; let iz3: f32 = 1.0 / cz3
+    let sx0: f32 = 480.0 + cx0 * CAM_FOCAL * iz0; let sy0: f32 = 270.0 - cy0 * CAM_FOCAL * iz0
+    let sx1: f32 = 480.0 + cx1 * CAM_FOCAL * iz1; let sy1: f32 = 270.0 - cy1 * CAM_FOCAL * iz1
+    let sx2: f32 = 480.0 + cx2 * CAM_FOCAL * iz2; let sy2: f32 = 270.0 - cy2 * CAM_FOCAL * iz2
+    let sx3: f32 = 480.0 + cx3 * CAM_FOCAL * iz3; let sy3: f32 = 270.0 - cy3 * CAM_FOCAL * iz3
+    if max_f32(max_f32(sx0, sx1), max_f32(sx2, sx3)) < 0.0
+        || min_f32(min_f32(sx0, sx1), min_f32(sx2, sx3)) >= 960.0
+        || max_f32(max_f32(sy0, sy1), max_f32(sy2, sy3)) < 0.0
+        || min_f32(min_f32(sy0, sy1), min_f32(sy2, sy3)) >= 540.0 {
+        return
+    }
+    let inv_n: f32 = if is_quad { 0.25 } else { 0.333333 }
+    let mx: f32 = (x0 + x1 + x2 + (if is_quad { x3 } else { 0.0 })) * inv_n
+    let my: f32 = (y0 + y1 + y2 + (if is_quad { y3 } else { 0.0 })) * inv_n
+    let mz: f32 = (z0 + z1 + z2 + (if is_quad { z3 } else { 0.0 })) * inv_n
+    let mcz: f32 = (cz0 + cz1 + cz2 + (if is_quad { cz3 } else { 0.0 })) * inv_n
+    let col: u32 = shade_face_world(f, x0, y0, z0, x1, y1, z1, x2, y2, z2, mx, my, mz, mcz, base_col, is_emissive)
+    let drawn: f32 = 0.0
+    if raster_tri_2d(mut u, mut f, sx0, sy0, iz0, sx1, sy1, iz1, sx2, sy2, iz2, col) { drawn += 1.0 }
+    if is_quad && raster_tri_2d(mut u, mut f, sx0, sy0, iz0, sx2, sy2, iz2, sx3, sy3, iz3, col) { drawn += 1.0 }
+    if drawn > 0.0 && f.len() >= 256 { f[ST_TRIS_DRAWN] = f[ST_TRIS_DRAWN] + drawn }
+}
+
+@overflow(wrap)
+pub fn draw_tri_world(
+    mut u: [u32],
+    mut f: [f32],
+    x0: f32, y0: f32, z0: f32,
+    x1: f32, y1: f32, z1: f32,
+    x2: f32, y2: f32, z2: f32,
+    base_col: u32,
     is_emissive: bool,
 ) {
-    draw_tri_world(mut fb_raw, mut zbuf, mut state, x0, y0, z0, x1, y1, z1, x2, y2, z2, col, fog_col, cam_x, cam_y, cam_z, cam_dist, is_emissive)
-    draw_tri_world(mut fb_raw, mut zbuf, mut state, x0, y0, z0, x2, y2, z2, x3, y3, z3, col, fog_col, cam_x, cam_y, cam_z, cam_dist, is_emissive)
+    draw_poly_3d(mut u, mut f, x0, y0, z0, x1, y1, z1, x2, y2, z2, x2, y2, z2, base_col, is_emissive, false)
 }
 
-/// Solid 3D box with automatic vertical subdivision when `spag > 0` for curved rubber spaghettification!
+@overflow(wrap)
+pub fn draw_quad_3d(
+    mut u: [u32],
+    mut f: [f32],
+    x0: f32, y0: f32, z0: f32,
+    x1: f32, y1: f32, z1: f32,
+    x2: f32, y2: f32, z2: f32,
+    x3: f32, y3: f32, z3: f32,
+    base_col: u32,
+    is_emissive: bool,
+) {
+    draw_poly_3d(mut u, mut f, x0, y0, z0, x1, y1, z1, x2, y2, z2, x3, y3, z3, base_col, is_emissive, true)
+}
+
+@overflow(wrap)
+pub fn draw_quad_spag(mut u: [u32], mut f: [f32], x0: f32, y0: f32, z0: f32, x1: f32, y1: f32, z1: f32, x2: f32, y2: f32, z2: f32, x3: f32, y3: f32, z3: f32, col: u32, is_emissive: bool) {
+    if f.len() >= 256 && f[ST_RC_SPAG] > 0.02 {
+        let (p0x, p0y, p0z) = warp_spaghetti_st(f, x0, y0, z0)
+        let (p1x, p1y, p1z) = warp_spaghetti_st(f, x1, y1, z1)
+        let (p2x, p2y, p2z) = warp_spaghetti_st(f, x2, y2, z2)
+        let (p3x, p3y, p3z) = warp_spaghetti_st(f, x3, y3, z3)
+        draw_quad_3d(mut u, mut f, p0x, p0y, p0z, p1x, p1y, p1z, p2x, p2y, p2z, p3x, p3y, p3z, col, is_emissive)
+    } else {
+        draw_quad_3d(mut u, mut f, x0, y0, z0, x1, y1, z1, x2, y2, z2, x3, y3, z3, col, is_emissive)
+    }
+}
+
+const WALL_SH: [f32; 4] = [0.78, 0.92, 1.0, 0.84]
+
+/// Solid 3D box with backface wall culling and automatic vertical subdivision (segs=0 skips top cap for window bands!).
+@overflow(wrap)
 pub fn draw_box_3d(
-    mut fb_raw: [u32],
-    mut zbuf: [f32],
-    mut state: [f32],
+    mut u: [u32],
+    mut f: [f32],
     cx: f32,
     cy: f32,
     cz: f32,
@@ -270,63 +287,120 @@ pub fn draw_box_3d(
     sn: f32,
     col_top: u32,
     col_side: u32,
-    fog_col: u32,
-    cam_x: f32,
-    cam_y: f32,
-    cam_z: f32,
-    cam_dist: f32,
-    hole_x: f32,
-    hole_z: f32,
-    hole_r: f32,
-    spag: f32,
     segs: u32,
     is_emissive: bool,
 ) {
-    let n_seg: u32 = if spag > 0.02 { segs } else { 1 }
-    let x0l: f32 = -hx
-    let x1l: f32 = hx
-    let z0l: f32 = -hz
-    let z1l: f32 = hz
+    if f.len() < 256 { return }
+    let spag: f32 = f[ST_RC_SPAG]
+    let skip_top: bool = segs == 0
+    let n_seg: u32 = if spag > 0.02 && segs > 1 { segs } else { 1 }
+    let dx0: f32 = -hx * cs; let dz0: f32 = -hx * sn
+    let dx1: f32 = -hz * sn; let dz1: f32 = hz * cs
 
-    let ax0: f32 = cx + x0l * cs - z0l * sn
-    let az0: f32 = cz + x0l * sn + z0l * cs
-    let ax1: f32 = cx + x1l * cs - z0l * sn
-    let az1: f32 = cz + x1l * sn + z0l * cs
-    let ax2: f32 = cx + x1l * cs - z1l * sn
-    let az2: f32 = cz + x1l * sn + z1l * cs
-    let ax3: f32 = cx + x0l * cs - z1l * sn
-    let az3: f32 = cz + x0l * sn + z1l * cs
+    let ax: [f32; 5] = [cx + dx0 - dx1, cx - dx0 - dx1, cx - dx0 + dx1, cx + dx0 + dx1, cx + dx0 - dx1]
+    let az: [f32; 5] = [cz + dz0 - dz1, cz - dz0 - dz1, cz - dz0 + dz1, cz + dz0 + dz1, cz + dz0 - dz1]
+
+    let vdx: f32 = f[ST_RC_CX] - cx; let vdz: f32 = f[ST_RC_CZ] - cz
+    let lvx: f32 = vdx * cs + vdz * sn; let lvz: f32 = -vdx * sn + vdz * cs
+    let draw_w: [bool; 4] = [
+        spag > 0.02 || lvz < -hz,
+        spag > 0.02 || lvx > hx,
+        spag > 0.02 || lvz > hz,
+        spag > 0.02 || lvx < -hx,
+    ]
+    let draw_top: bool = !skip_top && (spag > 0.02 || f[ST_RC_CY] > cy + hy)
 
     let i: u32 = 0
     while i < n_seg {
         let ya: f32 = cy - hy + (2.0 * hy) * (i.to_f32() / n_seg.to_f32())
         let yb: f32 = cy - hy + (2.0 * hy) * ((i + 1).to_f32() / n_seg.to_f32())
-        let (p0x, p0y, p0z) = warp_spaghetti(ax0, ya, az0, hole_x, hole_z, hole_r, spag)
-        let (p1x, p1y, p1z) = warp_spaghetti(ax1, ya, az1, hole_x, hole_z, hole_r, spag)
-        let (p2x, p2y, p2z) = warp_spaghetti(ax2, ya, az2, hole_x, hole_z, hole_r, spag)
-        let (p3x, p3y, p3z) = warp_spaghetti(ax3, ya, az3, hole_x, hole_z, hole_r, spag)
-        let (q0x, q0y, q0z) = warp_spaghetti(ax0, yb, az0, hole_x, hole_z, hole_r, spag)
-        let (q1x, q1y, q1z) = warp_spaghetti(ax1, yb, az1, hole_x, hole_z, hole_r, spag)
-        let (q2x, q2y, q2z) = warp_spaghetti(ax2, yb, az2, hole_x, hole_z, hole_r, spag)
-        let (q3x, q3y, q3z) = warp_spaghetti(ax3, yb, az3, hole_x, hole_z, hole_r, spag)
         let sc: u32 = scale_rgba(col_side, 0.90 + 0.14 * (i.to_f32() / n_seg.to_f32()))
-        // 4 side walls
-        draw_quad_3d(mut fb_raw, mut zbuf, mut state, p0x, p0y, p0z, p1x, p1y, p1z, q1x, q1y, q1z, q0x, q0y, q0z, scale_rgba(sc, 0.78), fog_col, cam_x, cam_y, cam_z, cam_dist, is_emissive)
-        draw_quad_3d(mut fb_raw, mut zbuf, mut state, p1x, p1y, p1z, p2x, p2y, p2z, q2x, q2y, q2z, q1x, q1y, q1z, scale_rgba(sc, 0.92), fog_col, cam_x, cam_y, cam_z, cam_dist, is_emissive)
-        draw_quad_3d(mut fb_raw, mut zbuf, mut state, p2x, p2y, p2z, p3x, p3y, p3z, q3x, q3y, q3z, q2x, q2y, q2z, sc, fog_col, cam_x, cam_y, cam_z, cam_dist, is_emissive)
-        draw_quad_3d(mut fb_raw, mut zbuf, mut state, p3x, p3y, p3z, p0x, p0y, p0z, q0x, q0y, q0z, q3x, q3y, q3z, scale_rgba(sc, 0.84), fog_col, cam_x, cam_y, cam_z, cam_dist, is_emissive)
-        if i == n_seg - 1 {
-            draw_quad_3d(mut fb_raw, mut zbuf, mut state, q0x, q0y, q0z, q1x, q1y, q1z, q2x, q2y, q2z, q3x, q3y, q3z, col_top, fog_col, cam_x, cam_y, cam_z, cam_dist, is_emissive)
+        let w: u64 = 0
+        while w < 4 {
+            if draw_w[w] {
+                let x0: f32 = ax[w]; let z0: f32 = az[w]
+                let x1: f32 = ax[w + 1]; let z1: f32 = az[w + 1]
+                let wc: u32 = if w == 2 { sc } else { scale_rgba(sc, WALL_SH[w]) }
+                draw_quad_spag(mut u, mut f, x0, ya, z0, x1, ya, z1, x1, yb, z1, x0, yb, z0, wc, is_emissive)
+            }
+            w += 1
+        }
+        if i == n_seg - 1 && draw_top {
+            draw_quad_spag(mut u, mut f, ax[0], yb, az[0], ax[1], yb, az[1], ax[2], yb, az[2], ax[3], yb, az[3], col_top, is_emissive)
         }
         i += 1
     }
 }
 
+/// Emissive building window-band (skips hidden interior top face via segs=0!).
+@overflow(wrap)
+pub fn box_band_em(mut u: [u32], mut f: [f32], cx: f32, cy: f32, cz: f32, hx: f32, hy: f32, hz: f32, col: u32) {
+    draw_box_3d(mut u, mut f, cx, cy, cz, hx, hy, hz, 1.0, 0.0, col, col, 0, true)
+}
+
+/// Compact axis-aligned 1-seg box helper (shrinks WASM call sites massively!)
+@overflow(wrap)
+pub fn box_aa(mut u: [u32], mut f: [f32], cx: f32, cy: f32, cz: f32, hx: f32, hy: f32, hz: f32, col_top: u32, col_side: u32) {
+    draw_box_3d(mut u, mut f, cx, cy, cz, hx, hy, hz, 1.0, 0.0, col_top, col_side, 1, false)
+}
+
+/// Compact same-color axis-aligned 1-seg box helper
+@overflow(wrap)
+pub fn box_c(mut u: [u32], mut f: [f32], cx: f32, cy: f32, cz: f32, hx: f32, hy: f32, hz: f32, col: u32) {
+    draw_box_3d(mut u, mut f, cx, cy, cz, hx, hy, hz, 1.0, 0.0, col, col, 1, false)
+}
+
+/// Compact axis-aligned emissive 1-seg box helper
+@overflow(wrap)
+pub fn box_em(mut u: [u32], mut f: [f32], cx: f32, cy: f32, cz: f32, hx: f32, hy: f32, hz: f32, col: u32) {
+    draw_box_3d(mut u, mut f, cx, cy, cz, hx, hy, hz, 1.0, 0.0, col, col, 1, true)
+}
+
+/// Symmetric ±X box pair helper
+@overflow(wrap)
+pub fn box_sym_x(mut u: [u32], mut f: [f32], ox: f32, oy: f32, oz: f32, dx: f32, hx: f32, hy: f32, hz: f32, ct: u32, cs: u32, em: bool) {
+    draw_box_3d(mut u, mut f, ox - dx, oy, oz, hx, hy, hz, 1.0, 0.0, ct, cs, 1, em)
+    draw_box_3d(mut u, mut f, ox + dx, oy, oz, hx, hy, hz, 1.0, 0.0, ct, cs, 1, em)
+}
+
+/// Uniform-radius low-poly sphere helper
+@overflow(wrap)
+pub fn sp_u(mut u: [u32], mut f: [f32], cx: f32, cy: f32, cz: f32, r: f32, col: u32) {
+    draw_lowpoly_sphere_3d(mut u, mut f, cx, cy, cz, r, r, r, col)
+}
+
+/// Circular-XZ ellipsoid helper (drops 1 arg on 30+ call sites!)
+@overflow(wrap)
+pub fn sp_e(mut u: [u32], mut f: [f32], cx: f32, cy: f32, cz: f32, rx: f32, ry: f32, col: u32) {
+    draw_lowpoly_sphere_3d(mut u, mut f, cx, cy, cz, rx, ry, rx, col)
+}
+
+/// Vertical circular frustum helper (drops 4 args on character hats/collars/bows!)
+@overflow(wrap)
+priv fn frus_v(mut u: [u32], mut f: [f32], x: f32, y0: f32, y1: f32, z: f32, r0: f32, r1: f32, cs: f32, sn: f32, col: u32, ct: bool, cb: bool) {
+    draw_frustum_6(mut u, mut f, x, y0, z, r0, r0, x, y1, z, r1, r1, cs, sn, col, ct, cb)
+}
+
+/// Orthonormal basis (rx,ry,rz, vx,vy,vz) perpendicular to (dx,dy,dz).
+@overflow(wrap)
+priv fn ortho_basis(dx: f32, dy: f32, dz: f32) -> (f32, f32, f32, f32, f32, f32) {
+    let dlen: f32 = sqrt_f32(dx * dx + dy * dy + dz * dz) + 0.0001
+    let fx: f32 = dx / dlen; let fy: f32 = dy / dlen; let fz: f32 = dz / dlen
+    let ux: f32 = 0.0; let uy: f32 = 1.0; let uz: f32 = 0.0
+    if abs_f32(fy) > 0.90 { ux = 1.0; uy = 0.0; uz = 0.0 }
+    let rx: f32 = fy * uz - fz * uy
+    let ry: f32 = fz * ux - fx * uz
+    let rz: f32 = fx * uy - fy * ux
+    let rinv: f32 = 1.0 / (sqrt_f32(rx * rx + ry * ry + rz * rz) + 0.0001)
+    rx *= rinv; ry *= rinv; rz *= rinv
+    (rx, ry, rz, ry * fz - rz * fy, rz * fx - rx * fz, rx * fy - ry * fx)
+}
+
 /// Crisp pitched gable roof with eaves for cozy Donut County houses.
+@overflow(wrap)
 pub fn draw_pitched_roof_3d(
-    mut fb_raw: [u32],
-    mut zbuf: [f32],
-    mut state: [f32],
+    mut u: [u32],
+    mut f: [f32],
     cx: f32,
     y_base: f32,
     cz: f32,
@@ -334,33 +408,24 @@ pub fn draw_pitched_roof_3d(
     hy: f32,
     hz: f32,
     col: u32,
-    fog_col: u32,
-    cam_x: f32,
-    cam_y: f32,
-    cam_z: f32,
-    cam_dist: f32,
-    hole_x: f32,
-    hole_z: f32,
-    hole_r: f32,
-    spag: f32,
 ) {
-    let (flx, fly, flz) = warp_spaghetti(cx - hx, y_base, cz + hz, hole_x, hole_z, hole_r, spag)
-    let (frx, fry, frz) = warp_spaghetti(cx + hx, y_base, cz + hz, hole_x, hole_z, hole_r, spag)
-    let (blx, bly, blz) = warp_spaghetti(cx - hx, y_base, cz - hz, hole_x, hole_z, hole_r, spag)
-    let (brx, bry, brz) = warp_spaghetti(cx + hx, y_base, cz - hz, hole_x, hole_z, hole_r, spag)
-    let (rtx_l, rty_l, rtz_l) = warp_spaghetti(cx - hx, y_base + hy, cz, hole_x, hole_z, hole_r, spag)
-    let (rtx_r, rty_r, rtz_r) = warp_spaghetti(cx + hx, y_base + hy, cz, hole_x, hole_z, hole_r, spag)
-    draw_quad_3d(mut fb_raw, mut zbuf, mut state, flx, fly, flz, frx, fry, frz, rtx_r, rty_r, rtz_r, rtx_l, rty_l, rtz_l, scale_rgba(col, 1.12), fog_col, cam_x, cam_y, cam_z, cam_dist, false)
-    draw_quad_3d(mut fb_raw, mut zbuf, mut state, brx, bry, brz, blx, bly, blz, rtx_l, rty_l, rtz_l, rtx_r, rty_r, rtz_r, scale_rgba(col, 0.80), fog_col, cam_x, cam_y, cam_z, cam_dist, false)
-    draw_tri_world(mut fb_raw, mut zbuf, mut state, blx, bly, blz, flx, fly, flz, rtx_l, rty_l, rtz_l, scale_rgba(col, 0.88), fog_col, cam_x, cam_y, cam_z, cam_dist, false)
-    draw_tri_world(mut fb_raw, mut zbuf, mut state, frx, fry, frz, brx, bry, brz, rtx_r, rty_r, rtz_r, scale_rgba(col, 0.96), fog_col, cam_x, cam_y, cam_z, cam_dist, false)
+    let (flx, fly, flz) = warp_spaghetti_st(f, cx - hx, y_base, cz + hz)
+    let (frx, fry, frz) = warp_spaghetti_st(f, cx + hx, y_base, cz + hz)
+    let (blx, bly, blz) = warp_spaghetti_st(f, cx - hx, y_base, cz - hz)
+    let (brx, bry, brz) = warp_spaghetti_st(f, cx + hx, y_base, cz - hz)
+    let (rtx_l, rty_l, rtz_l) = warp_spaghetti_st(f, cx - hx, y_base + hy, cz)
+    let (rtx_r, rty_r, rtz_r) = warp_spaghetti_st(f, cx + hx, y_base + hy, cz)
+    draw_quad_3d(mut u, mut f, flx, fly, flz, frx, fry, frz, rtx_r, rty_r, rtz_r, rtx_l, rty_l, rtz_l, scale_rgba(col, 1.12), false)
+    draw_quad_3d(mut u, mut f, brx, bry, brz, blx, bly, blz, rtx_l, rty_l, rtz_l, rtx_r, rty_r, rtz_r, scale_rgba(col, 0.80), false)
+    draw_tri_world(mut u, mut f, blx, bly, blz, flx, fly, flz, rtx_l, rty_l, rtz_l, scale_rgba(col, 0.88), false)
+    draw_tri_world(mut u, mut f, frx, fry, frz, brx, bry, brz, rtx_r, rty_r, rtz_r, scale_rgba(col, 0.96), false)
 }
 
 /// Striped 8-wedge 3D umbrella canopy for hot-dog carts & outdoor café tables!
+@overflow(wrap)
 pub fn draw_umbrella_3d(
-    mut fb_raw: [u32],
-    mut zbuf: [f32],
-    mut state: [f32],
+    mut u: [u32],
+    mut f: [f32],
     cx: f32,
     y_tip: f32,
     cz: f32,
@@ -368,70 +433,30 @@ pub fn draw_umbrella_3d(
     drop: f32,
     col_a: u32,
     col_b: u32,
-    fog_col: u32,
-    cam_x: f32,
-    cam_y: f32,
-    cam_z: f32,
-    cam_dist: f32,
-    hole_x: f32,
-    hole_z: f32,
-    hole_r: f32,
-    spag: f32,
 ) {
-    let (tx, ty, tz) = warp_spaghetti(cx, y_tip, cz, hole_x, hole_z, hole_r, spag)
-    let i: u32 = 0
+    let (tx, ty, tz) = warp_spaghetti_st(f, cx, y_tip, cz)
+    let yb: f32 = y_tip - drop
+    let (p0x, p0y, p0z) = warp_spaghetti_st(f, cx + rad, yb, cz)
+    let i: u64 = 0
     while i < 8 {
-        let a0: f32 = (i.to_f32() / 8.0) * TAU
-        let a1: f32 = ((i + 1).to_f32() / 8.0) * TAU
-        let (p0x, p0y, p0z) = warp_spaghetti(cx + cos_f32(a0) * rad, y_tip - drop, cz + sin_f32(a0) * rad, hole_x, hole_z, hole_r, spag)
-        let (p1x, p1y, p1z) = warp_spaghetti(cx + cos_f32(a1) * rad, y_tip - drop, cz + sin_f32(a1) * rad, hole_x, hole_z, hole_r, spag)
-        let col: u32 = if (i & 1) == 0 { col_a } else { col_b }
-        draw_tri_world(mut fb_raw, mut zbuf, mut state, tx, ty, tz, p0x, p0y, p0z, p1x, p1y, p1z, col, fog_col, cam_x, cam_y, cam_z, cam_dist, false)
+        let (p1x, p1y, p1z) = warp_spaghetti_st(f, cx + OCT_C[i + 1] * rad, yb, cz + OCT_S[i + 1] * rad)
+        draw_tri_world(mut u, mut f, tx, ty, tz, p0x, p0y, p0z, p1x, p1y, p1z, if (i & 1) == 0 { col_a } else { col_b }, false)
+        p0x = p1x; p0y = p1y; p0z = p1z
         i += 1
     }
 }
 
-/// Faceted 3D foliage dome (octahedral pyramid pair) for lush solid Donut County trees!
-pub fn draw_foliage_dome_3d(
-    mut fb_raw: [u32],
-    mut zbuf: [f32],
-    mut state: [f32],
-    cx: f32,
-    cy: f32,
-    cz: f32,
-    rx: f32,
-    ry: f32,
-    rz: f32,
-    col: u32,
-    fog_col: u32,
-    cam_x: f32,
-    cam_y: f32,
-    cam_z: f32,
-    cam_dist: f32,
-    hole_x: f32,
-    hole_z: f32,
-    hole_r: f32,
-    spag: f32,
-) {
-    let (topx, topy, topz) = warp_spaghetti(cx, cy + ry, cz, hole_x, hole_z, hole_r, spag)
-    let (botx, boty, botz) = warp_spaghetti(cx, cy - ry * 0.72, cz, hole_x, hole_z, hole_r, spag)
-    let i: u32 = 0
-    while i < 6 {
-        let a0: f32 = (i.to_f32() / 6.0) * TAU
-        let a1: f32 = ((i + 1).to_f32() / 6.0) * TAU
-        let (p0x, p0y, p0z) = warp_spaghetti(cx + cos_f32(a0) * rx, cy, cz + sin_f32(a0) * rz, hole_x, hole_z, hole_r, spag)
-        let (p1x, p1y, p1z) = warp_spaghetti(cx + cos_f32(a1) * rx, cy, cz + sin_f32(a1) * rz, hole_x, hole_z, hole_r, spag)
-        draw_tri_world(mut fb_raw, mut zbuf, mut state, topx, topy, topz, p0x, p0y, p0z, p1x, p1y, p1z, scale_rgba(col, 1.15), fog_col, cam_x, cam_y, cam_z, cam_dist, false)
-        draw_tri_world(mut fb_raw, mut zbuf, mut state, botx, boty, botz, p1x, p1y, p1z, p0x, p0y, p0z, scale_rgba(col, 0.72), fog_col, cam_x, cam_y, cam_z, cam_dist, false)
-        i += 1
-    }
+/// Faceted 3D foliage dome (delegates to shared draw_sphere_6).
+@overflow(wrap)
+pub fn draw_foliage_dome_3d(mut u: [u32], mut f: [f32], cx: f32, cy: f32, cz: f32, rx: f32, ry: f32, rz: f32, col: u32) {
+    draw_sphere_6(mut u, mut f, cx, cy, cz, rx, ry, rz, col, true)
 }
 
 /// Tapered 6-sided hexagonal prism/frustum connecting any bottom center to top center.
-priv fn draw_frustum_6(
-    mut fb_raw: [u32],
-    mut zbuf: [f32],
-    mut state: [f32],
+@overflow(wrap)
+pub fn draw_frustum_6(
+    mut u: [u32],
+    mut f: [f32],
     x0: f32,
     y0: f32,
     z0: f32,
@@ -447,281 +472,217 @@ priv fn draw_frustum_6(
     col: u32,
     cap_top: bool,
     cap_bot: bool,
-    fog_col: u32,
-    cam_x: f32,
-    cam_y: f32,
-    cam_z: f32,
-    cam_dist: f32,
-    hole_x: f32,
-    hole_z: f32,
-    hole_r: f32,
-    spag: f32,
 ) {
-    let (tbx, tby, tbz) = warp_spaghetti(x0, y0, z0, hole_x, hole_z, hole_r, spag)
-    let (ttx, tty, ttz) = warp_spaghetti(x1, y1, z1, hole_x, hole_z, hole_r, spag)
-    let i: u32 = 0
+    let (tbx, tby, tbz) = warp_spaghetti_st(f, x0, y0, z0)
+    let (ttx, tty, ttz) = warp_spaghetti_st(f, x1, y1, z1)
+    let bot_c: u32 = scale_rgba(col, 0.84)
+    let spag: f32 = f[ST_RC_SPAG]
+    let vdx: f32 = f[ST_RC_CX] - (x0 + x1) * 0.5
+    let vdz: f32 = f[ST_RC_CZ] - (z0 + z1) * 0.5
+    let draw_bot_cap: bool = cap_bot && (spag > 0.02 || f[ST_RC_CY] < y0)
+    let x0c: f32 = rx0 * cs; let x0s: f32 = rx0 * sn; let z0c: f32 = rz0 * cs; let z0s: f32 = rz0 * sn
+    let x1c: f32 = rx1 * cs; let x1s: f32 = rx1 * sn; let z1c: f32 = rz1 * cs; let z1s: f32 = rz1 * sn
+    let (q0x, q0y, q0z) = warp_spaghetti_st(f, x1 + x1c, y1, z1 + x1s)
+    let i: u64 = 0
     while i < 6 {
-        let a0: f32 = (i.to_f32() / 6.0) * TAU
-        let a1: f32 = ((i + 1).to_f32() / 6.0) * TAU
-        let c0: f32 = cos_f32(a0)
-        let s0: f32 = sin_f32(a0)
-        let c1: f32 = cos_f32(a1)
-        let s1: f32 = sin_f32(a1)
-        let bx0: f32 = x0 + (c0 * rx0) * cs - (s0 * rz0) * sn
-        let bz0: f32 = z0 + (c0 * rx0) * sn + (s0 * rz0) * cs
-        let bx1: f32 = x0 + (c1 * rx0) * cs - (s1 * rz0) * sn
-        let bz1: f32 = z0 + (c1 * rx0) * sn + (s1 * rz0) * cs
-        let tx0: f32 = x1 + (c0 * rx1) * cs - (s0 * rz1) * sn
-        let tz0: f32 = z1 + (c0 * rx1) * sn + (s0 * rz1) * cs
-        let tx1: f32 = x1 + (c1 * rx1) * cs - (s1 * rz1) * sn
-        let tz1: f32 = z1 + (c1 * rx1) * sn + (s1 * rz1) * cs
-        let (p0x, p0y, p0z) = warp_spaghetti(bx0, y0, bz0, hole_x, hole_z, hole_r, spag)
-        let (p1x, p1y, p1z) = warp_spaghetti(bx1, y0, bz1, hole_x, hole_z, hole_r, spag)
-        let (q0x, q0y, q0z) = warp_spaghetti(tx0, y1, tz0, hole_x, hole_z, hole_r, spag)
-        let (q1x, q1y, q1z) = warp_spaghetti(tx1, y1, tz1, hole_x, hole_z, hole_r, spag)
-        draw_quad_3d(mut fb_raw, mut zbuf, mut state, p0x, p0y, p0z, p1x, p1y, p1z, q1x, q1y, q1z, q0x, q0y, q0z, col, fog_col, cam_x, cam_y, cam_z, cam_dist, false)
+        let c0: f32 = HEX_C[i]; let s0: f32 = HEX_S[i]
+        let c1: f32 = HEX_C[i + 1]; let s1: f32 = HEX_S[i + 1]
+        let (q1x, q1y, q1z) = warp_spaghetti_st(f, x1 + c1 * x1c - s1 * z1s, y1, z1 + c1 * x1s + s1 * z1c)
+        let nx_l: f32 = c0 + c1; let nz_l: f32 = s0 + s1
+        let nx_w: f32 = nx_l * cs - nz_l * sn
+        let nz_w: f32 = nx_l * sn + nz_l * cs
+        if spag > 0.02 || (nx_w * vdx + nz_w * vdz > -max_f32(rx0, rz0) * 1.6) {
+            let (p0x, p0y, p0z) = warp_spaghetti_st(f, x0 + c0 * x0c - s0 * z0s, y0, z0 + c0 * x0s + s0 * z0c)
+            let (p1x, p1y, p1z) = warp_spaghetti_st(f, x0 + c1 * x0c - s1 * z0s, y0, z0 + c1 * x0s + s1 * z0c)
+            draw_quad_3d(mut u, mut f, p0x, p0y, p0z, p1x, p1y, p1z, q1x, q1y, q1z, q0x, q0y, q0z, col, false)
+            if draw_bot_cap {
+                draw_tri_world(mut u, mut f, tbx, tby, tbz, p1x, p1y, p1z, p0x, p0y, p0z, bot_c, false)
+            }
+        }
         if cap_top {
-            draw_tri_world(mut fb_raw, mut zbuf, mut state, ttx, tty, ttz, q0x, q0y, q0z, q1x, q1y, q1z, col, fog_col, cam_x, cam_y, cam_z, cam_dist, false)
+            draw_tri_world(mut u, mut f, ttx, tty, ttz, q0x, q0y, q0z, q1x, q1y, q1z, col, false)
         }
-        if cap_bot {
-            draw_tri_world(mut fb_raw, mut zbuf, mut state, tbx, tby, tbz, p1x, p1y, p1z, p0x, p0y, p0z, scale_rgba(col, 0.84), fog_col, cam_x, cam_y, cam_z, cam_dist, false)
-        }
+        q0x = q1x; q0y = q1y; q0z = q1z
         i += 1
     }
 }
 
-/// Tapered 4-sided diamond prism between two arbitrary 3D points (limbs, necks, torsos, tails).
-pub fn draw_limb_4(
-    mut fb_raw: [u32],
-    mut zbuf: [f32],
-    mut state: [f32],
-    x0: f32,
-    y0: f32,
-    z0: f32,
-    x1: f32,
-    y1: f32,
-    z1: f32,
-    r0: f32,
-    r1: f32,
-    col: u32,
-    fog_col: u32,
-    cam_x: f32,
-    cam_y: f32,
-    cam_z: f32,
-    cam_dist: f32,
-    hole_x: f32,
-    hole_z: f32,
-    hole_r: f32,
-    spag: f32,
-) {
-    let dx: f32 = x1 - x0
-    let dy: f32 = y1 - y0
-    let dz: f32 = z1 - z0
-    let dlen: f32 = sqrt_f32(dx * dx + dy * dy + dz * dz) + 0.0001
-    let fx: f32 = dx / dlen
-    let fy: f32 = dy / dlen
-    let fz: f32 = dz / dlen
-    // Pick stable up vector to construct orthonormal basis (u, v)
-    let ux: f32 = 0.0
-    let uy: f32 = 1.0
-    let uz: f32 = 0.0
-    if abs_f32(fy) > 0.90 {
-        ux = 1.0
-        uy = 0.0
-        uz = 0.0
+const Q4_C: [f32; 5] = [1.0, 0.0, -1.0, 0.0, 1.0]
+const Q4_S: [f32; 5] = [0.0, 1.0, 0.0, -1.0, 0.0]
+
+/// Shared 4-sided tapered prism/cone (r1<=0 draws cone to tip; r1>0 draws limb prism + end cap!).
+@overflow(wrap)
+pub fn draw_tube_4(mut u: [u32], mut f: [f32], x0: f32, y0: f32, z0: f32, x1: f32, y1: f32, z1: f32, r0: f32, r1: f32, col: u32) {
+    let (rx, ry, rz, vx, vy, vz) = ortho_basis(x1 - x0, y1 - y0, z1 - z0)
+    let (ptx, pty, ptz) = warp_spaghetti_st(f, x1, y1, z1)
+    let (a0x, a0y, a0z) = warp_spaghetti_st(f, x0 + rx * r0, y0 + ry * r0, z0 + rz * r0)
+    let b0x: f32 = 0.0; let b0y: f32 = 0.0; let b0z: f32 = 0.0
+    if r1 > 0.0 { let (tx, ty, tz) = warp_spaghetti_st(f, x1 + rx * r1, y1 + ry * r1, z1 + rz * r1); b0x = tx; b0y = ty; b0z = tz }
+    let i: u64 = 0
+    while i < 4 {
+        let c1: f32 = Q4_C[i + 1]; let s1: f32 = Q4_S[i + 1]
+        let dx1: f32 = rx * c1 + vx * s1; let dy1: f32 = ry * c1 + vy * s1; let dz1: f32 = rz * c1 + vz * s1
+        let (a1x, a1y, a1z) = warp_spaghetti_st(f, x0 + dx1 * r0, y0 + dy1 * r0, z0 + dz1 * r0)
+        if r1 <= 0.0 {
+            draw_tri_world(mut u, mut f, ptx, pty, ptz, a0x, a0y, a0z, a1x, a1y, a1z, col, false)
+        } else {
+            let (b1x, b1y, b1z) = warp_spaghetti_st(f, x1 + dx1 * r1, y1 + dy1 * r1, z1 + dz1 * r1)
+            draw_quad_3d(mut u, mut f, a0x, a0y, a0z, a1x, a1y, a1z, b1x, b1y, b1z, b0x, b0y, b0z, col, false)
+            if i == 0 {
+                let (b2x, b2y, b2z) = warp_spaghetti_st(f, x1 - rx * r1, y1 - ry * r1, z1 - rz * r1)
+                let (b3x, b3y, b3z) = warp_spaghetti_st(f, x1 - vx * r1, y1 - vy * r1, z1 - vz * r1)
+                draw_quad_3d(mut u, mut f, b0x, b0y, b0z, b1x, b1y, b1z, b2x, b2y, b2z, b3x, b3y, b3z, col, false)
+            }
+            b0x = b1x; b0y = b1y; b0z = b1z
+        }
+        a0x = a1x; a0y = a1y; a0z = a1z
+        i += 1
     }
-    let rx: f32 = fy * uz - fz * uy
-    let ry: f32 = fz * ux - fx * uz
-    let rz: f32 = fx * uy - fy * ux
-    let rinv: f32 = 1.0 / (sqrt_f32(rx * rx + ry * ry + rz * rz) + 0.0001)
-    rx *= rinv
-    ry *= rinv
-    rz *= rinv
-    let vx: f32 = ry * fz - rz * fy
-    let vy: f32 = rz * fx - rx * fz
-    let vz: f32 = rx * fy - ry * fx
-
-    let (a0x, a0y, a0z) = warp_spaghetti(x0 + rx * r0, y0 + ry * r0, z0 + rz * r0, hole_x, hole_z, hole_r, spag)
-    let (a1x, a1y, a1z) = warp_spaghetti(x0 + vx * r0, y0 + vy * r0, z0 + vz * r0, hole_x, hole_z, hole_r, spag)
-    let (a2x, a2y, a2z) = warp_spaghetti(x0 - rx * r0, y0 - ry * r0, z0 - rz * r0, hole_x, hole_z, hole_r, spag)
-    let (a3x, a3y, a3z) = warp_spaghetti(x0 - vx * r0, y0 - vy * r0, z0 - vz * r0, hole_x, hole_z, hole_r, spag)
-
-    let (b0x, b0y, b0z) = warp_spaghetti(x1 + rx * r1, y1 + ry * r1, z1 + rz * r1, hole_x, hole_z, hole_r, spag)
-    let (b1x, b1y, b1z) = warp_spaghetti(x1 + vx * r1, y1 + vy * r1, z1 + vz * r1, hole_x, hole_z, hole_r, spag)
-    let (b2x, b2y, b2z) = warp_spaghetti(x1 - rx * r1, y1 - ry * r1, z1 - rz * r1, hole_x, hole_z, hole_r, spag)
-    let (b3x, b3y, b3z) = warp_spaghetti(x1 - vx * r1, y1 - vy * r1, z1 - vz * r1, hole_x, hole_z, hole_r, spag)
-
-    draw_quad_3d(mut fb_raw, mut zbuf, mut state, a0x, a0y, a0z, a1x, a1y, a1z, b1x, b1y, b1z, b0x, b0y, b0z, col, fog_col, cam_x, cam_y, cam_z, cam_dist, false)
-    draw_quad_3d(mut fb_raw, mut zbuf, mut state, a1x, a1y, a1z, a2x, a2y, a2z, b2x, b2y, b2z, b1x, b1y, b1z, col, fog_col, cam_x, cam_y, cam_z, cam_dist, false)
-    draw_quad_3d(mut fb_raw, mut zbuf, mut state, a2x, a2y, a2z, a3x, a3y, a3z, b3x, b3y, b3z, b2x, b2y, b2z, col, fog_col, cam_x, cam_y, cam_z, cam_dist, false)
-    draw_quad_3d(mut fb_raw, mut zbuf, mut state, a3x, a3y, a3z, a0x, a0y, a0z, b0x, b0y, b0z, b3x, b3y, b3z, col, fog_col, cam_x, cam_y, cam_z, cam_dist, false)
-    // End caps
-    draw_quad_3d(mut fb_raw, mut zbuf, mut state, b0x, b0y, b0z, b1x, b1y, b1z, b2x, b2y, b2z, b3x, b3y, b3z, col, fog_col, cam_x, cam_y, cam_z, cam_dist, false)
 }
 
-/// Smooth 2-ring 6-sided faceted low-poly ellipsoid (24 clean flat-shaded facets!).
-pub fn draw_lowpoly_sphere_3d(
-    mut fb_raw: [u32],
-    mut zbuf: [f32],
-    mut state: [f32],
-    cx: f32,
-    cy: f32,
-    cz: f32,
-    rx: f32,
-    ry: f32,
-    rz: f32,
-    col: u32,
-    fog_col: u32,
-    cam_x: f32,
-    cam_y: f32,
-    cam_z: f32,
-    cam_dist: f32,
-    hole_x: f32,
-    hole_z: f32,
-    hole_r: f32,
-    spag: f32,
-) {
-    let (topx, topy, topz) = warp_spaghetti(cx, cy + ry, cz, hole_x, hole_z, hole_r, spag)
-    let (botx, boty, botz) = warp_spaghetti(cx, cy - ry, cz, hole_x, hole_z, hole_r, spag)
-    let yu: f32 = cy + ry * 0.42
+/// Shared 6-sided low-poly sphere / foliage dome!
+@overflow(wrap)
+priv fn draw_sphere_6(mut u: [u32], mut f: [f32], cx: f32, cy: f32, cz: f32, rx: f32, ry: f32, rz: f32, col: u32, is_dome: bool) {
+    if f.len() < 256 { return }
+    let spag: f32 = f[ST_RC_SPAG]
+    let (topx, topy, topz) = warp_spaghetti_st(f, cx, cy + ry, cz)
+    let draw_bot: bool = is_dome || spag > 0.02 || f[ST_RC_CY] < cy + ry * 0.2
+    let botx: f32 = 0.0; let boty: f32 = 0.0; let botz: f32 = 0.0
+    if draw_bot {
+        let (bx_t, by_t, bz_t) = warp_spaghetti_st(f, cx, cy - (if is_dome { ry * 0.72 } else { ry }), cz)
+        botx = bx_t; boty = by_t; botz = bz_t
+    }
+    let yu: f32 = if is_dome { cy } else { cy + ry * 0.42 }
     let yl: f32 = cy - ry * 0.42
-    let k: f32 = 0.86
-    let i: u32 = 0
+    let rk: f32 = if is_dome { 1.0 } else { 0.86 }
+    let rxk: f32 = rx * rk; let rzk: f32 = rz * rk
+    let vdx: f32 = f[ST_RC_CX] - cx; let vdz: f32 = f[ST_RC_CZ] - cz
+    let r_lim: f32 = -max_f32(rx, rz) * 0.85
+    let ct: u32 = if is_dome { scale_rgba(col, 1.15) } else { col }
+    let cb: u32 = if is_dome { scale_rgba(col, 0.72) } else { col }
+
+    let (u0x, u0y, u0z) = warp_spaghetti_st(f, cx + rxk, yu, cz)
+    let i: u64 = 0
     while i < 6 {
-        let a0: f32 = (i.to_f32() / 6.0) * TAU
-        let a1: f32 = ((i + 1).to_f32() / 6.0) * TAU
-        let c0: f32 = cos_f32(a0)
-        let s0: f32 = sin_f32(a0)
-        let c1: f32 = cos_f32(a1)
-        let s1: f32 = sin_f32(a1)
-        let (u0x, u0y, u0z) = warp_spaghetti(cx + c0 * rx * k, yu, cz + s0 * rz * k, hole_x, hole_z, hole_r, spag)
-        let (u1x, u1y, u1z) = warp_spaghetti(cx + c1 * rx * k, yu, cz + s1 * rz * k, hole_x, hole_z, hole_r, spag)
-        let (l0x, l0y, l0z) = warp_spaghetti(cx + c0 * rx * k, yl, cz + s0 * rz * k, hole_x, hole_z, hole_r, spag)
-        let (l1x, l1y, l1z) = warp_spaghetti(cx + c1 * rx * k, yl, cz + s1 * rz * k, hole_x, hole_z, hole_r, spag)
-        draw_tri_world(mut fb_raw, mut zbuf, mut state, topx, topy, topz, u0x, u0y, u0z, u1x, u1y, u1z, col, fog_col, cam_x, cam_y, cam_z, cam_dist, false)
-        draw_quad_3d(mut fb_raw, mut zbuf, mut state, u0x, u0y, u0z, l0x, l0y, l0z, l1x, l1y, l1z, u1x, u1y, u1z, col, fog_col, cam_x, cam_y, cam_z, cam_dist, false)
-        draw_tri_world(mut fb_raw, mut zbuf, mut state, botx, boty, botz, l1x, l1y, l1z, l0x, l0y, l0z, col, fog_col, cam_x, cam_y, cam_z, cam_dist, false)
+        let c0: f32 = HEX_C[i]; let s0: f32 = HEX_S[i]
+        let c1: f32 = HEX_C[i + 1]; let s1: f32 = HEX_S[i + 1]
+        let (u1x, u1y, u1z) = warp_spaghetti_st(f, cx + c1 * rxk, yu, cz + s1 * rzk)
+        draw_tri_world(mut u, mut f, topx, topy, topz, u0x, u0y, u0z, u1x, u1y, u1z, ct, false)
+        if is_dome {
+            draw_tri_world(mut u, mut f, botx, boty, botz, u1x, u1y, u1z, u0x, u0y, u0z, cb, false)
+        } else {
+            let facing: f32 = (c0 + c1) * vdx + (s0 + s1) * vdz
+            if spag > 0.02 || facing > r_lim {
+                let (l0x, l0y, l0z) = warp_spaghetti_st(f, cx + c0 * rxk, yl, cz + s0 * rzk)
+                let (l1x, l1y, l1z) = warp_spaghetti_st(f, cx + c1 * rxk, yl, cz + s1 * rzk)
+                draw_quad_3d(mut u, mut f, u0x, u0y, u0z, l0x, l0y, l0z, l1x, l1y, l1z, u1x, u1y, u1z, col, false)
+                if draw_bot {
+                    draw_tri_world(mut u, mut f, botx, boty, botz, l1x, l1y, l1z, l0x, l0y, l0z, cb, false)
+                }
+            }
+        }
+        u0x = u1x; u0y = u1y; u0z = u1z
         i += 1
     }
 }
 
-/// 4-sided low-poly cone/pyramid (turnip noses, orange beaks, dog snouts, ears, tails, spires).
-pub fn draw_cone_3d(
-    mut fb_raw: [u32],
-    mut zbuf: [f32],
-    mut state: [f32],
-    bx: f32,
-    by: f32,
-    bz: f32,
-    tx: f32,
-    ty: f32,
-    tz: f32,
-    rb: f32,
-    col: u32,
-    fog_col: u32,
-    cam_x: f32,
-    cam_y: f32,
-    cam_z: f32,
-    cam_dist: f32,
-    hole_x: f32,
-    hole_z: f32,
-    hole_r: f32,
-    spag: f32,
-) {
-    let dx: f32 = tx - bx
-    let dy: f32 = ty - by
-    let dz: f32 = tz - bz
-    let dlen: f32 = sqrt_f32(dx * dx + dy * dy + dz * dz) + 0.0001
-    let fx: f32 = dx / dlen
-    let fy: f32 = dy / dlen
-    let fz: f32 = dz / dlen
-    let ux: f32 = 0.0
-    let uy: f32 = 1.0
-    let uz: f32 = 0.0
-    if abs_f32(fy) > 0.90 {
-        ux = 1.0
-        uy = 0.0
-        uz = 0.0
-    }
-    let rx: f32 = fy * uz - fz * uy
-    let ry: f32 = fz * ux - fx * uz
-    let rz: f32 = fx * uy - fy * ux
-    let rinv: f32 = 1.0 / (sqrt_f32(rx * rx + ry * ry + rz * rz) + 0.0001)
-    rx *= rinv
-    ry *= rinv
-    rz *= rinv
-    let vx: f32 = ry * fz - rz * fy
-    let vy: f32 = rz * fx - rx * fz
-    let vz: f32 = rx * fy - ry * fx
-
-    let (ptx, pty, ptz) = warp_spaghetti(tx, ty, tz, hole_x, hole_z, hole_r, spag)
-    let (a0x, a0y, a0z) = warp_spaghetti(bx + rx * rb, by + ry * rb, bz + rz * rb, hole_x, hole_z, hole_r, spag)
-    let (a1x, a1y, a1z) = warp_spaghetti(bx + vx * rb, by + vy * rb, bz + vz * rb, hole_x, hole_z, hole_r, spag)
-    let (a2x, a2y, a2z) = warp_spaghetti(bx - rx * rb, by - ry * rb, bz - rz * rb, hole_x, hole_z, hole_r, spag)
-    let (a3x, a3y, a3z) = warp_spaghetti(bx - vx * rb, by - vy * rb, bz - vz * rb, hole_x, hole_z, hole_r, spag)
-
-    draw_tri_world(mut fb_raw, mut zbuf, mut state, ptx, pty, ptz, a0x, a0y, a0z, a1x, a1y, a1z, col, fog_col, cam_x, cam_y, cam_z, cam_dist, false)
-    draw_tri_world(mut fb_raw, mut zbuf, mut state, ptx, pty, ptz, a1x, a1y, a1z, a2x, a2y, a2z, col, fog_col, cam_x, cam_y, cam_z, cam_dist, false)
-    draw_tri_world(mut fb_raw, mut zbuf, mut state, ptx, pty, ptz, a2x, a2y, a2z, a3x, a3y, a3z, col, fog_col, cam_x, cam_y, cam_z, cam_dist, false)
-    draw_tri_world(mut fb_raw, mut zbuf, mut state, ptx, pty, ptz, a3x, a3y, a3z, a0x, a0y, a0z, col, fog_col, cam_x, cam_y, cam_z, cam_dist, false)
+/// Smooth 2-ring 6-sided faceted low-poly ellipsoid!
+@overflow(wrap)
+pub fn draw_lowpoly_sphere_3d(mut u: [u32], mut f: [f32], cx: f32, cy: f32, cz: f32, rx: f32, ry: f32, rz: f32, col: u32) {
+    draw_sphere_6(mut u, mut f, cx, cy, cz, rx, ry, rz, col, false)
 }
 
-/// Jagged 7-sided rocky coastal archipelago cliff with grass cap & molten magma under-rim!
-pub fn draw_rock_island_3d(
-    mut fb_raw: [u32],
-    mut zbuf: [f32],
-    mut state: [f32],
-    cx: f32,
-    y_base: f32,
-    cz: f32,
-    rad: f32,
-    height: f32,
-    seed: u32,
-    col_rock: u32,
-    col_magma: u32,
-    fog_col: u32,
-    cam_x: f32,
-    cam_y: f32,
-    cam_z: f32,
-    cam_dist: f32,
-    hole_x: f32,
-    hole_z: f32,
-    hole_r: f32,
-    spag: f32,
-) {
+/// 4-sided low-poly cone/pyramid.
+@overflow(wrap)
+pub fn draw_cone_3d(mut u: [u32], mut f: [f32], bx: f32, by: f32, bz: f32, tx: f32, ty: f32, tz: f32, rb: f32, col: u32) {
+    draw_tube_4(mut u, mut f, bx, by, bz, tx, ty, tz, rb, 0.0, col)
+}
+
+/// Jagged 7-sided rocky coastal archipelago cliff with grass cap & layered base!
+@overflow(wrap)
+priv fn rock_pt(f: [f32], cx: f32, y_base: f32, cz: f32, rad: f32, height: f32, seed: u32, idx: u32) -> (f32, f32, f32, f32, f32, f32, f32, f32, f32) {
+    let a: f32 = (idx.to_f32() / 7.0) * TAU + (seed.to_f32() * 0.37)
+    let im: u32 = idx % 7
+    let j: f32 = 0.78 + ((hash_u32(seed * 17 + im) & 255).to_f32() / 255.0) * 0.44
+    let h: f32 = height * (0.76 + ((hash_u32(seed * 31 + im) & 255).to_f32() / 255.0) * 0.38)
+    let c: f32 = cos_f32(a); let s: f32 = sin_f32(a)
+    let rb: f32 = rad * j * 1.18; let rt: f32 = rad * j * 0.78
+    let (px, py, pz) = warp_spaghetti_st(f, cx + c * rb, y_base, cz + s * rb)
+    let (mx, my, mz) = warp_spaghetti_st(f, cx + c * rb, y_base + 2.6, cz + s * rb)
+    let (qx, qy, qz) = warp_spaghetti_st(f, cx + c * rt, y_base + h, cz + s * rt)
+    (px, py, pz, mx, my, mz, qx, qy, qz)
+}
+
+@overflow(wrap)
+pub fn draw_rock_island_3d(mut u: [u32], mut f: [f32], cx: f32, y_base: f32, cz: f32, rad: f32, height: f32, seed: u32, col_rock: u32, col_magma: u32) {
     let grass_col: u32 = pack_rgba(112, 186, 102)
-    let (ttx, tty, ttz) = warp_spaghetti(cx, y_base + height + rad * 0.14, cz, hole_x, hole_z, hole_r, spag)
+    let (ttx, tty, ttz) = warp_spaghetti_st(f, cx, y_base + height + rad * 0.14, cz)
+    let (p0x, p0y, p0z, m0x, m0y, m0z, q0x, q0y, q0z) = rock_pt(f, cx, y_base, cz, rad, height, seed, 0)
     let i: u32 = 0
     while i < 7 {
-        let a0: f32 = (i.to_f32() / 7.0) * TAU + (seed.to_f32() * 0.37)
-        let a1: f32 = ((i + 1).to_f32() / 7.0) * TAU + (seed.to_f32() * 0.37)
-        let j0: f32 = 0.78 + ((hash_u32(seed * 17 + i) & 255).to_f32() / 255.0) * 0.44
-        let j1: f32 = 0.78 + ((hash_u32(seed * 17 + ((i + 1) % 7)) & 255).to_f32() / 255.0) * 0.44
-        let h0: f32 = height * (0.76 + ((hash_u32(seed * 31 + i) & 255).to_f32() / 255.0) * 0.38)
-        let h1: f32 = height * (0.76 + ((hash_u32(seed * 31 + ((i + 1) % 7)) & 255).to_f32() / 255.0) * 0.38)
-        let r0_b: f32 = rad * j0 * 1.18
-        let r1_b: f32 = rad * j1 * 1.18
-        let r0_t: f32 = rad * j0 * 0.78
-        let r1_t: f32 = rad * j1 * 0.78
-        let (p0x, p0y, p0z) = warp_spaghetti(cx + cos_f32(a0) * r0_b, y_base, cz + sin_f32(a0) * r0_b, hole_x, hole_z, hole_r, spag)
-        let (p1x, p1y, p1z) = warp_spaghetti(cx + cos_f32(a1) * r1_b, y_base, cz + sin_f32(a1) * r1_b, hole_x, hole_z, hole_r, spag)
-        let (q0x, q0y, q0z) = warp_spaghetti(cx + cos_f32(a0) * r0_t, y_base + h0, cz + sin_f32(a0) * r0_t, hole_x, hole_z, hole_r, spag)
-        let (q1x, q1y, q1z) = warp_spaghetti(cx + cos_f32(a1) * r1_t, y_base + h1, cz + sin_f32(a1) * r1_t, hole_x, hole_z, hole_r, spag)
-        // Clean sunlit layered coastal cliff base + warm limestone wall + lush green hilltop
-        let (m0x, m0y, m0z) = warp_spaghetti(cx + cos_f32(a0) * r0_b, y_base + 2.6, cz + sin_f32(a0) * r0_b, hole_x, hole_z, hole_r, spag)
-        let (m1x, m1y, m1z) = warp_spaghetti(cx + cos_f32(a1) * r1_b, y_base + 2.6, cz + sin_f32(a1) * r1_b, hole_x, hole_z, hole_r, spag)
-        draw_quad_3d(mut fb_raw, mut zbuf, mut state, p0x, p0y, p0z, p1x, p1y, p1z, m1x, m1y, m1z, m0x, m0y, m0z, col_magma, fog_col, cam_x, cam_y, cam_z, cam_dist, false)
-        draw_quad_3d(mut fb_raw, mut zbuf, mut state, m0x, m0y, m0z, m1x, m1y, m1z, q1x, q1y, q1z, q0x, q0y, q0z, col_rock, fog_col, cam_x, cam_y, cam_z, cam_dist, false)
-        draw_tri_world(mut fb_raw, mut zbuf, mut state, ttx, tty, ttz, q0x, q0y, q0z, q1x, q1y, q1z, grass_col, fog_col, cam_x, cam_y, cam_z, cam_dist, false)
+        let (p1x, p1y, p1z, m1x, m1y, m1z, q1x, q1y, q1z) = rock_pt(f, cx, y_base, cz, rad, height, seed, i + 1)
+        draw_quad_3d(mut u, mut f, p0x, p0y, p0z, p1x, p1y, p1z, m1x, m1y, m1z, m0x, m0y, m0z, col_magma, false)
+        draw_quad_3d(mut u, mut f, m0x, m0y, m0z, m1x, m1y, m1z, q1x, q1y, q1z, q0x, q0y, q0z, col_rock, false)
+        draw_tri_world(mut u, mut f, ttx, tty, ttz, q0x, q0y, q0z, q1x, q1y, q1z, grass_col, false)
+        p0x = p1x; p0y = p1y; p0z = p1z; m0x = m1x; m0y = m1y; m0z = m1z; q0x = q1x; q0y = q1y; q0z = q1z
         i += 1
     }
 }
 
-/// Charming Untitled Goose Game / Donut County low-poly human villager (with progressive violent dismemberment as tear_t rises)!
+// Packed RGB character/vehicle palettes: 0..4 pants, 4..8 skin, 8..12 hair, 12..16 hat, 16..19 bp, 19..22 sc, 22..34 veh
+const G_PAL: [u8; 102] = [
+    74, 98, 138, 148, 132, 102, 68, 72, 82, 118, 82, 58, 248, 214, 184, 232, 186, 148,
+    196, 142, 102, 244, 198, 174, 118, 76, 44, 222, 178, 92, 52, 46, 44, 176, 82, 48,
+    232, 198, 122, 118, 76, 44, 224, 78, 72, 52, 46, 44, 196, 134, 72, 72, 148, 152,
+    202, 74, 72, 232, 72, 72, 248, 206, 78, 92, 168, 212, 214, 222, 232, 148, 224, 250,
+    255, 246, 188, 255, 48, 52, 48, 52, 60, 255, 198, 62, 255, 184, 42, 246, 248, 250,
+    218, 222, 228, 92, 168, 212, 0, 0, 0, 32, 32, 36,
+]
+
+@overflow(wrap)
+priv fn char_sp(mut u: [u32], mut f: [f32], ox: f32, oy: f32, oz: f32, cs: f32, sn: f32, lf: f32, ly: f32, lr: f32, rx: f32, ry: f32, col: u32) {
+    sp_e(mut u, mut f, ox + cs * lf - sn * lr, oy + ly, oz + sn * lf + cs * lr, rx, ry, col)
+}
+
+@overflow(wrap)
+priv fn char_tube(mut u: [u32], mut f: [f32], ox: f32, oy: f32, oz: f32, cs: f32, sn: f32, f0: f32, y0: f32, r0: f32, f1: f32, y1: f32, r1: f32, ra: f32, rb: f32, col: u32) {
+    draw_tube_4(mut u, mut f, ox + cs * f0 - sn * r0, oy + y0, oz + sn * f0 + cs * r0, ox + cs * f1 - sn * r1, oy + y1, oz + sn * f1 + cs * r1, ra, rb, col)
+}
+
+@overflow(wrap)
+priv fn sym_eyes(mut u: [u32], mut f: [f32], hx: f32, hy: f32, hz: f32, cs: f32, sn: f32, fwd: f32, sep: f32, r: f32, c: u32) {
+    let s: f32 = -sep
+    while s <= sep + 0.001 {
+        char_sp(mut u, mut f, hx, hy, hz, cs, sn, fwd, 0.0, s, r, r, c)
+        s += sep * 2.0
+    }
+}
+
+@overflow(wrap)
+priv fn draw_wing_tri(mut u: [u32], mut f: [f32], ox: f32, oy: f32, oz: f32, cs: f32, sn: f32, sgn: f32, f0: f32, f1: f32, f2: f32, rx0: f32, rx2: f32, y0: f32, y1: f32, y2: f32, col: u32) {
+    let rx: f32 = (-sn) * sgn; let rz: f32 = cs * sgn
+    let (p0x, p0y, p0z) = warp_spaghetti_st(f, ox + cs * f0 + rx * rx0, oy + y0, oz + sn * f0 + rz * rx0)
+    let (p1x, p1y, p1z) = warp_spaghetti_st(f, ox + cs * f1 + rx * rx0, oy + y1, oz + sn * f1 + rz * rx0)
+    let (p2x, p2y, p2z) = warp_spaghetti_st(f, ox + cs * f2 + rx * rx2, oy + y2, oz + sn * f2 + rz * rx2)
+    draw_tri_world(mut u, mut f, p0x, p0y, p0z, p1x, p1y, p1z, p2x, p2y, p2z, col, false)
+}
+
+@overflow(wrap)
+priv fn vbox(mut u: [u32], mut f: [f32], ox: f32, oy: f32, oz: f32, cs: f32, sn: f32, lx: f32, ly: f32, lz: f32, hx: f32, hy: f32, hz: f32, ct: u32, cside: u32, em: bool) {
+    draw_box_3d(mut u, mut f, ox + cs * lx - sn * lz, oy + ly, oz + sn * lx + cs * lz, hx, hy, hz, cs, sn, ct, cside, 1, em)
+}
+
+@overflow(wrap)
+priv fn vbox_pair(mut u: [u32], mut f: [f32], ox: f32, oy: f32, oz: f32, cs: f32, sn: f32, lx: f32, ly: f32, lz: f32, hx: f32, hy: f32, hz: f32, col: u32, em: bool) {
+    vbox(mut u, mut f, ox, oy, oz, cs, sn, lx, ly, -lz, hx, hy, hz, col, col, em)
+    vbox(mut u, mut f, ox, oy, oz, cs, sn, lx, ly, lz, hx, hy, hz, col, col, em)
+}
+
+/// Charming Untitled Goose Game / Donut County low-poly human villager!
+@overflow(wrap)
 pub fn draw_human_3d(
-    mut fb_raw: [u32],
-    mut zbuf: [f32],
-    mut state: [f32],
+    mut u: [u32],
+    mut f: [f32],
     ox: f32,
     oy: f32,
     oz: f32,
@@ -731,663 +692,425 @@ pub fn draw_human_3d(
     st: u32,
     shirt_col: u32,
     seed: u32,
-    fog_col: u32,
-    cam_x: f32,
-    cam_y: f32,
-    cam_z: f32,
-    cam_dist: f32,
-    hole_x: f32,
-    hole_z: f32,
-    hole_r: f32,
-    spag: f32,
 ) {
-    // Forward = (cs, sn), Right = (-sn, cs)
-    let rx: f32 = -sn
-    let rz: f32 = cs
+    if f.len() < 256 { return }
     let is_flee: bool = st == ES_FLEEING
     let is_pull: bool = st == ES_PULLING
-    let tear: f32 = if is_pull { spag } else { 0.0 }
+    let tear: f32 = if is_pull { f[ST_RC_SPAG] } else { 0.0 }
+    let pull_dx: f32 = f[ST_HX] - ox; let pull_dz: f32 = f[ST_HZ] - oz
     let stride: f32 = sin_f32(ph) * (if is_flee { 0.30 } else if is_pull { 0.28 } else { 0.16 })
     let lean_var: f32 = ((seed & 7).to_f32() / 7.0) * 0.10 - 0.04
     let lean: f32 = if is_flee { 0.09 + lean_var } else if is_pull { -0.22 - tear * 0.18 } else { 0.02 }
 
-    let pants_col: u32 = match (seed & 3) {
-        0 => pack_rgba(74, 98, 138),   // denim
-        1 => pack_rgba(148, 132, 102), // khaki
-        2 => pack_rgba(68, 72, 82),    // charcoal
-        _ => pack_rgba(118, 82, 58),   // cord brown
-    }
-    let skin_col: u32 = match ((seed >> 2) & 3) {
-        0 => pack_rgba(248, 214, 184),
-        1 => pack_rgba(232, 186, 148),
-        2 => pack_rgba(196, 142, 102),
-        _ => pack_rgba(244, 198, 174),
-    }
+    let pants_col: u32 = rgb_at(G_PAL, (seed & 3).to_u64())
+    let skin_col: u32 = rgb_at(G_PAL, 4 + ((seed >> 2) & 3).to_u64())
     let shoe_col: u32 = pack_rgba(58, 46, 42)
-    let hair_col: u32 = match ((seed >> 4) & 3) {
-        0 => pack_rgba(118, 76, 44),   // chestnut
-        1 => pack_rgba(222, 178, 92),  // golden blonde
-        2 => pack_rgba(52, 46, 44),    // espresso
-        _ => pack_rgba(176, 82, 48),   // auburn
-    }
+    let hair_col: u32 = rgb_at(G_PAL, 8 + ((seed >> 4) & 3).to_u64())
     let wound_c: u32 = pack_rgba(186, 12, 24)
     let bone_c: u32 = pack_rgba(246, 238, 222)
 
-    // 1) Tapered striding legs + shoes (left leg rips off at tear >= 0.52)
-    let lx0: f32 = ox - rx * 0.11
-    let lz0: f32 = oz - rz * 0.11
-    if tear < 0.52 {
-        let lx1: f32 = lx0 + cs * stride
-        let lz1: f32 = lz0 + sn * stride
-        draw_limb_4(mut fb_raw, mut zbuf, mut state, lx0, oy + 0.62, lz0, lx1, oy + 0.08, lz1, 0.10, 0.075, pants_col, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
-        draw_lowpoly_sphere_3d(mut fb_raw, mut zbuf, mut state, lx1 + cs * 0.05, oy + 0.06, lz1 + sn * 0.05, 0.09, 0.06, 0.11, shoe_col, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
-    } else {
-        draw_lowpoly_sphere_3d(mut fb_raw, mut zbuf, mut state, lx0, oy + 0.54, lz0, 0.11, 0.10, 0.11, wound_c, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
+    let leg_s: f32 = -1.0
+    while leg_s <= 1.0 {
+        let lr: f32 = 0.11 * leg_s
+        if leg_s > 0.0 || tear < 0.52 {
+            let st_l: f32 = -stride * leg_s
+            char_tube(mut u, mut f, ox, oy, oz, cs, sn, 0.0, 0.62, lr, st_l, 0.08, lr, 0.10, 0.075, pants_col)
+            draw_lowpoly_sphere_3d(mut u, mut f, ox + cs * (st_l + 0.05) - sn * lr, oy + 0.06, oz + sn * (st_l + 0.05) + cs * lr, 0.09, 0.06, 0.11, shoe_col)
+        } else {
+            char_sp(mut u, mut f, ox, oy, oz, cs, sn, 0.0, 0.54, lr, 0.11, 0.10, wound_c)
+        }
+        leg_s += 2.0
     }
 
-    let rx0: f32 = ox + rx * 0.11
-    let rz0: f32 = oz + rz * 0.11
-    let rx1: f32 = rx0 - cs * stride
-    let rz1: f32 = rz0 - sn * stride
-    draw_limb_4(mut fb_raw, mut zbuf, mut state, rx0, oy + 0.62, rz0, rx1, oy + 0.08, rz1, 0.10, 0.075, pants_col, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
-    draw_lowpoly_sphere_3d(mut fb_raw, mut zbuf, mut state, rx1 + cs * 0.05, oy + 0.06, rz1 + sn * 0.05, 0.09, 0.06, 0.11, shoe_col, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
-
-    // 2) Plump tapered sweater torso + cream collar (strongly tilts headlong into the black hole when pulled!)
-    let pull_dx: f32 = hole_x - ox
-    let pull_dz: f32 = hole_z - oz
     let pull_d: f32 = sqrt_f32(pull_dx * pull_dx + pull_dz * pull_dz) + 0.01
     let dive_k: f32 = if is_pull { 0.48 + tear * 0.62 } else { 0.0 }
     let tx: f32 = ox + cs * lean + (pull_dx / pull_d) * dive_k
     let tz: f32 = oz + sn * lean + (pull_dz / pull_d) * dive_k
     let head_drop: f32 = if is_pull { dive_k * 0.58 } else { 0.0 }
     let torso_c: u32 = if tear > 0.20 { lerp_rgba(shirt_col, wound_c, clamp_f32((tear - 0.20) * 0.85, 0.0, 0.65)) } else { shirt_col }
-    draw_frustum_6(mut fb_raw, mut zbuf, mut state, ox, oy + 0.56, oz, 0.22, 0.18, tx, oy + 1.28 - head_drop * 0.65, tz, 0.26, 0.20, cs, sn, torso_c, true, true, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
-    draw_frustum_6(mut fb_raw, mut zbuf, mut state, tx, oy + 1.24 - head_drop * 0.65, tz, 0.18, 0.15, tx, oy + 1.36 - head_drop * 0.72, tz, 0.14, 0.12, cs, sn, if tear > 0.65 { wound_c } else { pack_rgba(248, 240, 224) }, true, false, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
+    draw_frustum_6(mut u, mut f, ox, oy + 0.56, oz, 0.22, 0.18, tx, oy + 1.28 - head_drop * 0.65, tz, 0.26, 0.20, cs, sn, torso_c, true, true)
+    draw_frustum_6(mut u, mut f, tx, oy + 1.24 - head_drop * 0.65, tz, 0.18, 0.15, tx, oy + 1.36 - head_drop * 0.72, tz, 0.14, 0.12, cs, sn, if tear > 0.65 { wound_c } else { pack_rgba(248, 240, 224) }, true, false)
 
-    // 3) Articulated arms (left arm rips off at tear >= 0.26, right arm at tear >= 0.52)
-    let slx: f32 = tx - rx * 0.24
-    let slz: f32 = tz - rz * 0.24
-    let srx: f32 = tx + rx * 0.24
-    let srz: f32 = tz + rz * 0.24
-    let alx: f32 = slx - rx * 0.12 - cs * stride * 0.85
-    let aly: f32 = oy + 0.72
-    let alz: f32 = slz - rz * 0.12 - sn * stride * 0.85
-    let arx: f32 = srx + rx * 0.12 + cs * stride * 0.85
-    let ary: f32 = oy + 0.72
-    let arz: f32 = srz + rz * 0.12 + sn * stride * 0.85
-    if is_flee || is_pull {
-        let ph_off: f32 = (seed & 15).to_f32() * 0.45
-        let wave: f32 = sin_f32(ph * 1.9 + ph_off) * 0.20
-        let arm_h_l: f32 = 1.68 + ((seed & 3).to_f32() * 0.06) + abs_f32(wave) * 0.55
-        let arm_h_r: f32 = 1.66 + (((seed >> 2) & 3).to_f32() * 0.06) + abs_f32(cos_f32(ph * 1.9 + ph_off)) * 0.45
-        alx = slx - rx * 0.22 + cs * wave
-        aly = oy + arm_h_l
-        alz = slz - rz * 0.22 + sn * wave
-        arx = srx + rx * 0.22 - cs * wave
-        ary = oy + arm_h_r
-        arz = srz + rz * 0.22 - sn * wave
-    }
-    if tear < 0.26 {
-        draw_limb_4(mut fb_raw, mut zbuf, mut state, slx, oy + 1.22, slz, alx, aly, alz, 0.085, 0.06, shirt_col, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
-        draw_lowpoly_sphere_3d(mut fb_raw, mut zbuf, mut state, alx, aly, alz, 0.065, 0.065, 0.065, skin_col, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
-    } else {
-        draw_lowpoly_sphere_3d(mut fb_raw, mut zbuf, mut state, slx, oy + 1.22, slz, 0.11, 0.10, 0.11, wound_c, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
-        draw_limb_4(mut fb_raw, mut zbuf, mut state, slx, oy + 1.22, slz, slx - rx * 0.14, oy + 1.26, slz - rz * 0.14, 0.04, 0.03, bone_c, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
-    }
-    if tear < 0.52 {
-        draw_limb_4(mut fb_raw, mut zbuf, mut state, srx, oy + 1.22, srz, arx, ary, arz, 0.085, 0.06, shirt_col, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
-        draw_lowpoly_sphere_3d(mut fb_raw, mut zbuf, mut state, arx, ary, arz, 0.065, 0.065, 0.065, skin_col, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
-    } else {
-        draw_lowpoly_sphere_3d(mut fb_raw, mut zbuf, mut state, srx, oy + 1.22, srz, 0.11, 0.10, 0.11, wound_c, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
+    let ph_off: f32 = (seed & 15).to_f32() * 0.45
+    let wave: f32 = sin_f32(ph * 1.9 + ph_off) * 0.20
+    let arm_s: f32 = -1.0
+    while arm_s <= 1.0 {
+        let ar0: f32 = 0.24 * arm_s
+        let intact: bool = if arm_s < 0.0 { tear < 0.26 } else { tear < 0.52 }
+        if intact {
+            let af1: f32 = stride * 0.85 * arm_s
+            let ar1: f32 = 0.36 * arm_s
+            let ay1: f32 = 0.72
+            if is_flee || is_pull {
+                af1 = -wave * arm_s; ar1 = 0.46 * arm_s
+                let sh_s: u32 = if arm_s < 0.0 { seed & 3 } else { (seed >> 2) & 3 }
+                let wv_a: f32 = if arm_s < 0.0 { abs_f32(wave) * 0.55 } else { abs_f32(cos_f32(ph * 1.9 + ph_off)) * 0.45 }
+                ay1 = 1.67 + sh_s.to_f32() * 0.06 + wv_a
+            }
+            char_tube(mut u, mut f, tx, oy, tz, cs, sn, 0.0, 1.22, ar0, af1, ay1, ar1, 0.085, 0.06, shirt_col)
+            char_sp(mut u, mut f, tx, oy, tz, cs, sn, af1, ay1, ar1, 0.065, 0.065, skin_col)
+        } else {
+            char_sp(mut u, mut f, tx, oy, tz, cs, sn, 0.0, 1.22, ar0, 0.11, 0.10, wound_c)
+            if arm_s < 0.0 {
+                char_tube(mut u, mut f, tx, oy, tz, cs, sn, 0.0, 1.22, ar0, 0.0, 1.26, ar0 - 0.14, 0.04, 0.03, bone_c)
+            }
+        }
+        arm_s += 2.0
     }
 
-    // 4) Rounded low-poly head (rips off at tear >= 0.74, exposing bloody neck stump!)
-    let hx_w: f32 = tx + cs * 0.03
-    let hz_w: f32 = tz + sn * 0.03
+    let hx_w: f32 = tx + cs * 0.03; let hz_w: f32 = tz + sn * 0.03
     if tear < 0.74 {
-        draw_lowpoly_sphere_3d(mut fb_raw, mut zbuf, mut state, hx_w, oy + 1.62, hz_w, 0.23, 0.24, 0.23, skin_col, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
-        draw_cone_3d(mut fb_raw, mut zbuf, mut state, hx_w + cs * 0.18, oy + 1.60, hz_w + sn * 0.18, hx_w + cs * 0.34, oy + 1.56, hz_w + sn * 0.34, 0.06, scale_rgba(skin_col, 0.94), fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
-        let eye_c: u32 = pack_rgba(32, 28, 32)
-        draw_lowpoly_sphere_3d(mut fb_raw, mut zbuf, mut state, hx_w + cs * 0.20 - rx * 0.085, oy + 1.66, hz_w + sn * 0.20 - rz * 0.085, 0.032, 0.032, 0.032, eye_c, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
-        draw_lowpoly_sphere_3d(mut fb_raw, mut zbuf, mut state, hx_w + cs * 0.20 + rx * 0.085, oy + 1.66, hz_w + sn * 0.20 + rz * 0.085, 0.032, 0.032, 0.032, eye_c, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
+        sp_e(mut u, mut f, hx_w, oy + 1.62, hz_w, 0.23, 0.24, skin_col)
+        char_tube(mut u, mut f, hx_w, oy, hz_w, cs, sn, 0.18, 1.60, 0.0, 0.34, 1.56, 0.0, 0.06, 0.0, scale_rgba(skin_col, 0.94))
+        sym_eyes(mut u, mut f, hx_w, oy + 1.66, hz_w, cs, sn, 0.20, 0.085, 0.032, pack_rgba(32, 28, 32))
     } else {
-        draw_lowpoly_sphere_3d(mut fb_raw, mut zbuf, mut state, tx, oy + 1.38, tz, 0.14, 0.12, 0.14, wound_c, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
-        draw_limb_4(mut fb_raw, mut zbuf, mut state, tx, oy + 1.36, tz, tx, oy + 1.52, tz, 0.045, 0.04, bone_c, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
+        sp_e(mut u, mut f, tx, oy + 1.38, tz, 0.14, 0.12, wound_c)
+        char_tube(mut u, mut f, tx, oy, tz, cs, sn, 0.0, 1.36, 0.0, 0.0, 1.52, 0.0, 0.045, 0.04, bone_c)
     }
 
-    // 4b) Charming villager accessories (backpack, scarf, apron, or belt!)
     let acc_k: u32 = (seed >> 6) & 3
-    if acc_k == 0 {
-        let bp_c: u32 = match (seed % 3) {
-            0 => pack_rgba(196, 134, 72),
-            1 => pack_rgba(72, 148, 152),
-            _ => pack_rgba(202, 74, 72),
-        }
-        draw_box_3d(mut fb_raw, mut zbuf, mut state, tx - cs * 0.26, oy + 0.98, tz - sn * 0.26, 0.12, 0.22, 0.17, cs, sn, scale_rgba(bp_c, 1.08), bp_c, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag, 1, false)
+    if acc_k == 0 || acc_k == 2 {
+        let bp_c: u32 = if acc_k == 0 { rgb_at(G_PAL, 16 + (seed % 3).to_u64()) } else { pack_rgba(238, 230, 212) }
+        let bp_t: u32 = if acc_k == 0 { scale_rgba(bp_c, 1.08) } else { pack_rgba(248, 242, 228) }
+        vbox(mut u, mut f, tx, oy, tz, cs, sn, if acc_k == 0 { -0.26 } else { 0.20 }, if acc_k == 0 { 0.98 } else { 0.72 }, 0.0, if acc_k == 0 { 0.12 } else { 0.04 }, if acc_k == 0 { 0.22 } else { 0.30 }, 0.17, bp_t, bp_c, false)
     } else if acc_k == 1 {
-        let sc_c: u32 = match (seed % 3) {
-            0 => pack_rgba(232, 72, 72),
-            1 => pack_rgba(248, 206, 78),
-            _ => pack_rgba(92, 168, 212),
-        }
-        draw_frustum_6(mut fb_raw, mut zbuf, mut state, tx, oy + 1.24, tz, 0.23, 0.19, tx, oy + 1.38, tz, 0.21, 0.17, cs, sn, sc_c, true, false, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
-        draw_limb_4(mut fb_raw, mut zbuf, mut state, tx + cs * 0.18 + rx * 0.10, oy + 1.26, tz + sn * 0.18 + rz * 0.10, tx + cs * 0.24 + rx * 0.14, oy + 0.88, tz + sn * 0.24 + rz * 0.14, 0.055, 0.045, sc_c, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
-    } else if acc_k == 2 {
-        draw_box_3d(mut fb_raw, mut zbuf, mut state, tx + cs * 0.20, oy + 0.72, tz + sn * 0.20, 0.04, 0.30, 0.17, cs, sn, pack_rgba(248, 242, 228), pack_rgba(238, 230, 212), fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag, 1, false)
+        let sc_c: u32 = rgb_at(G_PAL, 19 + (seed % 3).to_u64())
+        draw_frustum_6(mut u, mut f, tx, oy + 1.24, tz, 0.23, 0.19, tx, oy + 1.38, tz, 0.21, 0.17, cs, sn, sc_c, true, false)
+        char_tube(mut u, mut f, tx, oy, tz, cs, sn, 0.18, 1.26, 0.10, 0.24, 0.88, 0.14, 0.055, 0.045, sc_c)
     } else {
-        draw_frustum_6(mut fb_raw, mut zbuf, mut state, ox, oy + 0.54, oz, 0.23, 0.19, ox, oy + 0.64, oz, 0.23, 0.19, cs, sn, pack_rgba(78, 56, 44), false, false, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
+        draw_frustum_6(mut u, mut f, ox, oy + 0.54, oz, 0.23, 0.19, ox, oy + 0.64, oz, 0.23, 0.19, cs, sn, pack_rgba(78, 56, 44), false, false)
     }
 
-    // 5) 5 Charming Hair & Hat Archetypes (skip when head is already ripped off!)
     if tear < 0.74 {
         let hat_k: u32 = seed % 5
         if hat_k == 0 {
-            let straw: u32 = pack_rgba(232, 198, 122)
-            draw_frustum_6(mut fb_raw, mut zbuf, mut state, hx_w, oy + 1.76, hz_w, 0.42, 0.42, hx_w, oy + 1.80, hz_w, 0.38, 0.38, cs, sn, straw, true, true, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
-            draw_frustum_6(mut fb_raw, mut zbuf, mut state, hx_w, oy + 1.80, hz_w, 0.22, 0.22, hx_w, oy + 1.98, hz_w, 0.18, 0.18, cs, sn, pack_rgba(218, 180, 102), true, false, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
-        } else if hat_k == 1 {
-            let beanie: u32 = lerp_rgba(shirt_col, pack_rgba(248, 240, 224), 0.35)
-            draw_lowpoly_sphere_3d(mut fb_raw, mut zbuf, mut state, hx_w, oy + 1.76, hz_w, 0.24, 0.18, 0.24, beanie, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
-            draw_lowpoly_sphere_3d(mut fb_raw, mut zbuf, mut state, hx_w, oy + 1.96, hz_w, 0.08, 0.08, 0.08, pack_rgba(248, 244, 236), fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
-        } else if hat_k == 2 {
-            draw_lowpoly_sphere_3d(mut fb_raw, mut zbuf, mut state, hx_w - cs * 0.02, oy + 1.74, hz_w - sn * 0.02, 0.24, 0.17, 0.24, hair_col, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
-            draw_lowpoly_sphere_3d(mut fb_raw, mut zbuf, mut state, hx_w - cs * 0.24, oy + 1.72, hz_w - sn * 0.24, 0.11, 0.11, 0.11, hair_col, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
-        } else if hat_k == 3 {
-            let cap_c: u32 = if (seed & 1) == 0 { pack_rgba(224, 78, 72) } else { pack_rgba(68, 128, 198) }
-            draw_lowpoly_sphere_3d(mut fb_raw, mut zbuf, mut state, hx_w, oy + 1.76, hz_w, 0.24, 0.15, 0.24, cap_c, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
-            draw_box_3d(mut fb_raw, mut zbuf, mut state, hx_w + cs * 0.20, oy + 1.73, hz_w + sn * 0.20, 0.16, 0.03, 0.16, cs, sn, cap_c, scale_rgba(cap_c, 0.88), fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag, 1, false)
+            frus_v(mut u, mut f, hx_w, oy + 1.76, oy + 1.80, hz_w, 0.42, 0.38, cs, sn, pack_rgba(232, 198, 122), true, true)
+            frus_v(mut u, mut f, hx_w, oy + 1.80, oy + 1.98, hz_w, 0.22, 0.18, cs, sn, pack_rgba(218, 180, 102), true, false)
         } else {
-            draw_lowpoly_sphere_3d(mut fb_raw, mut zbuf, mut state, hx_w - cs * 0.02, oy + 1.75, hz_w - sn * 0.02, 0.245, 0.18, 0.245, hair_col, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
+            let cap_c: u32 = if (seed & 1) == 0 { pack_rgba(224, 78, 72) } else { pack_rgba(68, 128, 198) }
+            let h_off: f32 = if hat_k == 2 || hat_k == 4 { -0.02 } else { 0.0 }
+            let h_y: f32 = if hat_k == 2 { 1.74 } else if hat_k == 4 { 1.75 } else { 1.76 }
+            let h_rx: f32 = if hat_k == 4 { 0.245 } else { 0.24 }
+            let h_ry: f32 = if hat_k == 3 { 0.15 } else if hat_k == 2 { 0.17 } else { 0.18 }
+            let h_c: u32 = if hat_k == 1 { lerp_rgba(shirt_col, pack_rgba(248, 240, 224), 0.35) } else if hat_k == 3 { cap_c } else { hair_col }
+            char_sp(mut u, mut f, hx_w, oy, hz_w, cs, sn, h_off, h_y, 0.0, h_rx, h_ry, h_c)
+            if hat_k == 1 { char_sp(mut u, mut f, hx_w, oy, hz_w, cs, sn, 0.0, 1.96, 0.0, 0.08, 0.08, pack_rgba(248, 244, 236)) }
+            else if hat_k == 2 { char_sp(mut u, mut f, hx_w, oy, hz_w, cs, sn, -0.24, 1.72, 0.0, 0.11, 0.11, hair_col) }
+            else if hat_k == 3 { vbox(mut u, mut f, hx_w, oy, hz_w, cs, sn, 0.20, 1.73, 0.0, 0.16, 0.03, 0.16, cap_c, scale_rgba(cap_c, 0.88), false) }
         }
     }
 }
 
-/// Fast mid-LOD villager (~18 tris) for smooth FPS while keeping charming Donut County silhouettes!
-priv fn draw_human_mid_3d(
-    mut fb_raw: [u32],
-    mut zbuf: [f32],
-    mut state: [f32],
-    ox: f32,
-    oy: f32,
-    oz: f32,
-    cs: f32,
-    sn: f32,
-    shirt_col: u32,
-    seed: u32,
-    fog_col: u32,
-    cam_x: f32,
-    cam_y: f32,
-    cam_z: f32,
-    cam_dist: f32,
-    hole_x: f32,
-    hole_z: f32,
-    hole_r: f32,
-    spag: f32,
-) {
+/// Fast mid-LOD villager (~18 tris)
+@overflow(wrap)
+pub fn draw_human_mid_3d(mut u: [u32], mut f: [f32], ox: f32, oy: f32, oz: f32, cs: f32, sn: f32, shirt_col: u32, seed: u32) {
     let pants_col: u32 = if (seed & 1) == 0 { pack_rgba(74, 98, 138) } else { pack_rgba(118, 86, 62) }
-    let skin_col: u32 = pack_rgba(244, 204, 174)
-    let hat_col: u32 = match (seed % 4) {
-        0 => pack_rgba(232, 198, 122),
-        1 => pack_rgba(118, 76, 44),
-        2 => pack_rgba(224, 78, 72),
-        _ => pack_rgba(52, 46, 44),
-    }
-    draw_box_3d(mut fb_raw, mut zbuf, mut state, ox, oy + 0.30, oz, 0.16, 0.30, 0.16, cs, sn, pants_col, pants_col, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag, 1, false)
-    draw_frustum_6(mut fb_raw, mut zbuf, mut state, ox, oy + 0.56, oz, 0.22, 0.18, ox, oy + 1.28, oz, 0.26, 0.20, cs, sn, shirt_col, true, false, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
-    draw_lowpoly_sphere_3d(mut fb_raw, mut zbuf, mut state, ox, oy + 1.60, oz, 0.23, 0.23, 0.23, skin_col, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
-    draw_frustum_6(mut fb_raw, mut zbuf, mut state, ox, oy + 1.74, oz, 0.28, 0.28, ox, oy + 1.88, oz, 0.20, 0.20, cs, sn, hat_col, true, false, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
+    let hat_col: u32 = rgb_at(G_PAL, 12 + (seed & 3).to_u64())
+    draw_box_3d(mut u, mut f, ox, oy + 0.30, oz, 0.16, 0.30, 0.16, cs, sn, pants_col, pants_col, 1, false)
+    draw_frustum_6(mut u, mut f, ox, oy + 0.56, oz, 0.22, 0.18, ox, oy + 1.28, oz, 0.26, 0.20, cs, sn, shirt_col, true, false)
+    sp_u(mut u, mut f, ox, oy + 1.60, oz, 0.23, pack_rgba(244, 204, 174))
+    frus_v(mut u, mut f, ox, oy + 1.74, oy + 1.88, oz, 0.28, 0.20, cs, sn, hat_col, true, false)
 }
 
-/// Iconic Untitled Goose Game low-poly white goose with orange beak, webbed feet, eyes, optional red ribbon & flapping wings!
-pub fn draw_goose_3d(
-    mut fb_raw: [u32],
-    mut zbuf: [f32],
-    mut state: [f32],
-    ox: f32,
-    oy: f32,
-    oz: f32,
-    cs: f32,
-    sn: f32,
-    ph: f32,
-    st: u32,
-    seed: u32,
-    fog_col: u32,
-    cam_x: f32,
-    cam_y: f32,
-    cam_z: f32,
-    cam_dist: f32,
-    hole_x: f32,
-    hole_z: f32,
-    hole_r: f32,
-    spag: f32,
-) {
-    let rx: f32 = -sn
-    let rz: f32 = cs
+/// Iconic Untitled Goose Game low-poly white goose!
+@overflow(wrap)
+pub fn draw_goose_3d(mut u: [u32], mut f: [f32], ox: f32, oy: f32, oz: f32, cs: f32, sn: f32, ph: f32, st: u32, seed: u32) {
     let white: u32 = pack_rgba(248, 248, 242)
     let cream: u32 = pack_rgba(232, 232, 224)
     let orange: u32 = pack_rgba(255, 132, 28)
     let is_panic: bool = st == ES_FLEEING || st == ES_PULLING
-    let tear: f32 = if st == ES_PULLING { spag } else { 0.0 }
+    let tear: f32 = if st == ES_PULLING { f[ST_RC_SPAG] } else { 0.0 }
     let wound_c: u32 = pack_rgba(196, 12, 24)
     let step: f32 = sin_f32(ph * 1.4) * (if is_panic { 0.18 } else { 0.10 })
     let flap: f32 = if is_panic { abs_f32(sin_f32(ph * 2.5)) * 0.48 } else { 0.0 }
     let neck_fwd: f32 = if is_panic { 0.56 } else { 0.34 }
-    let neck_y: f32 = if is_panic { oy + 0.86 } else { oy + 1.04 }
+    let neck_dy: f32 = if is_panic { 0.86 } else { 1.04 }
 
-    // Waddling orange legs + webbed foot pads
-    let flx: f32 = ox - rx * 0.11 + cs * step
-    let flz: f32 = oz - rz * 0.11 + sn * step
-    let frx: f32 = ox + rx * 0.11 - cs * step
-    let frz: f32 = oz + rz * 0.11 - sn * step
-    if tear < 0.52 {
-        draw_limb_4(mut fb_raw, mut zbuf, mut state, ox - rx * 0.11, oy + 0.34, oz - rz * 0.11, flx, oy + 0.04, flz, 0.045, 0.04, orange, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
-        draw_box_3d(mut fb_raw, mut zbuf, mut state, flx + cs * 0.05, oy + 0.025, flz + sn * 0.05, 0.09, 0.022, 0.065, cs, sn, orange, orange, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag, 1, false)
-    }
-    draw_limb_4(mut fb_raw, mut zbuf, mut state, ox + rx * 0.11, oy + 0.34, oz + rz * 0.11, frx, oy + 0.04, frz, 0.045, 0.04, orange, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
-    draw_box_3d(mut fb_raw, mut zbuf, mut state, frx + cs * 0.05, oy + 0.025, frz + sn * 0.05, 0.09, 0.022, 0.065, cs, sn, orange, orange, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag, 1, false)
-
-    // Plump oval white body (blood-splattered as tearing progresses)
-    let body_c: u32 = if tear > 0.22 { lerp_rgba(white, wound_c, clamp_f32((tear - 0.22) * 0.75, 0.0, 0.60)) } else { white }
-    draw_limb_4(mut fb_raw, mut zbuf, mut state, ox - cs * 0.30, oy + 0.48, oz - sn * 0.30, ox + cs * 0.28, oy + 0.52, oz + sn * 0.28, 0.22, 0.20, body_c, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
-    draw_cone_3d(mut fb_raw, mut zbuf, mut state, ox - cs * 0.28, oy + 0.52, oz - sn * 0.28, ox - cs * 0.56, oy + 0.72, oz - sn * 0.56, 0.13, cream, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
-
-    // Long curved white neck + head (rips off at tear >= 0.74!)
-    let hx_w: f32 = ox + cs * neck_fwd
-    let hz_w: f32 = oz + sn * neck_fwd
-    if tear < 0.74 {
-        draw_limb_4(mut fb_raw, mut zbuf, mut state, ox + cs * 0.20, oy + 0.56, oz + sn * 0.20, hx_w, neck_y, hz_w, 0.11, 0.075, white, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
-        if (seed & 3) == 0 {
-            let bx_r: f32 = ox + cs * (0.20 + (neck_fwd - 0.20) * 0.55)
-            let bz_r: f32 = oz + sn * (0.20 + (neck_fwd - 0.20) * 0.55)
-            let by_r: f32 = oy + 0.56 + (neck_y - (oy + 0.56)) * 0.55
-            draw_frustum_6(mut fb_raw, mut zbuf, mut state, bx_r, by_r - 0.04, bz_r, 0.105, 0.105, bx_r, by_r + 0.04, bz_r, 0.105, 0.105, cs, sn, pack_rgba(232, 42, 52), false, false, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
+    let gs: f32 = -1.0
+    while gs <= 1.0 {
+        if gs > 0.0 || tear < 0.52 {
+            let gr: f32 = 0.11 * gs; let gf: f32 = -step * gs
+            char_tube(mut u, mut f, ox, oy, oz, cs, sn, 0.0, 0.34, gr, gf, 0.04, gr, 0.045, 0.04, orange)
+            vbox(mut u, mut f, ox, oy, oz, cs, sn, gf + 0.05, 0.025, gr, 0.09, 0.022, 0.065, orange, orange, false)
         }
-        draw_lowpoly_sphere_3d(mut fb_raw, mut zbuf, mut state, hx_w + cs * 0.04, neck_y + 0.05, hz_w + sn * 0.04, 0.11, 0.10, 0.11, white, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
-        let eye_c: u32 = pack_rgba(28, 24, 28)
-        draw_lowpoly_sphere_3d(mut fb_raw, mut zbuf, mut state, hx_w + cs * 0.09 - rx * 0.075, neck_y + 0.08, hz_w + sn * 0.09 - rz * 0.075, 0.024, 0.024, 0.024, eye_c, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
-        draw_lowpoly_sphere_3d(mut fb_raw, mut zbuf, mut state, hx_w + cs * 0.09 + rx * 0.075, neck_y + 0.08, hz_w + sn * 0.09 + rz * 0.075, 0.024, 0.024, 0.024, eye_c, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
-        draw_cone_3d(mut fb_raw, mut zbuf, mut state, hx_w + cs * 0.10, neck_y + 0.04, hz_w + sn * 0.10, hx_w + cs * 0.32, neck_y + 0.02, hz_w + sn * 0.32, 0.055, orange, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
-    } else {
-        draw_lowpoly_sphere_3d(mut fb_raw, mut zbuf, mut state, ox + cs * 0.24, oy + 0.58, oz + sn * 0.24, 0.11, 0.10, 0.11, wound_c, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
+        gs += 2.0
     }
 
-    // Left & right crisp white wings (left rips off at 0.26, right at 0.52)
-    if tear < 0.26 {
-        let (wl0x, wl0y, wl0z) = warp_spaghetti(ox + cs * 0.10 - rx * 0.18, oy + 0.58, oz + sn * 0.10 - rz * 0.18, hole_x, hole_z, hole_r, spag)
-        let (wl1x, wl1y, wl1z) = warp_spaghetti(ox - cs * 0.22 - rx * 0.18, oy + 0.56, oz - sn * 0.22 - rz * 0.18, hole_x, hole_z, hole_r, spag)
-        let (wl2x, wl2y, wl2z) = warp_spaghetti(ox - cs * 0.08 - rx * (0.28 + flap), oy + 0.44 + flap * 0.85, oz - sn * 0.08 - rz * (0.28 + flap), hole_x, hole_z, hole_r, spag)
-        draw_tri_world(mut fb_raw, mut zbuf, mut state, wl0x, wl0y, wl0z, wl1x, wl1y, wl1z, wl2x, wl2y, wl2z, cream, fog_col, cam_x, cam_y, cam_z, cam_dist, false)
+    let body_c: u32 = if tear > 0.22 { lerp_rgba(white, wound_c, clamp_f32((tear - 0.22) * 0.75, 0.0, 0.60)) } else { white }
+    char_tube(mut u, mut f, ox, oy, oz, cs, sn, -0.30, 0.48, 0.0, 0.28, 0.52, 0.0, 0.22, 0.20, body_c)
+    char_tube(mut u, mut f, ox, oy, oz, cs, sn, -0.28, 0.52, 0.0, -0.56, 0.72, 0.0, 0.13, 0.0, cream)
+
+    if tear < 0.74 {
+        char_tube(mut u, mut f, ox, oy, oz, cs, sn, 0.20, 0.56, 0.0, neck_fwd, neck_dy, 0.0, 0.11, 0.075, white)
+        if (seed & 3) == 0 {
+            let bf: f32 = 0.20 + (neck_fwd - 0.20) * 0.55
+            let by_r: f32 = oy + 0.56 + (neck_dy - 0.56) * 0.55
+            frus_v(mut u, mut f, ox + cs * bf, by_r - 0.04, by_r + 0.04, oz + sn * bf, 0.105, 0.105, cs, sn, pack_rgba(232, 42, 52), false, false)
+        }
+        char_sp(mut u, mut f, ox, oy, oz, cs, sn, neck_fwd + 0.04, neck_dy + 0.05, 0.0, 0.11, 0.10, white)
+        sym_eyes(mut u, mut f, ox + cs * neck_fwd, oy + neck_dy + 0.08, oz + sn * neck_fwd, cs, sn, 0.09, 0.075, 0.024, pack_rgba(28, 24, 28))
+        char_tube(mut u, mut f, ox, oy, oz, cs, sn, neck_fwd + 0.10, neck_dy + 0.04, 0.0, neck_fwd + 0.32, neck_dy + 0.02, 0.0, 0.055, 0.0, orange)
     } else {
-        draw_lowpoly_sphere_3d(mut fb_raw, mut zbuf, mut state, ox - rx * 0.18, oy + 0.56, oz - rz * 0.18, 0.09, 0.08, 0.09, wound_c, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
+        char_sp(mut u, mut f, ox, oy, oz, cs, sn, 0.24, 0.58, 0.0, 0.11, 0.10, wound_c)
     }
-    if tear < 0.52 {
-        let (wr0x, wr0y, wr0z) = warp_spaghetti(ox + cs * 0.10 + rx * 0.18, oy + 0.58, oz + sn * 0.10 + rz * 0.18, hole_x, hole_z, hole_r, spag)
-        let (wr1x, wr1y, wr1z) = warp_spaghetti(ox - cs * 0.22 + rx * 0.18, oy + 0.56, oz - sn * 0.22 + rz * 0.18, hole_x, hole_z, hole_r, spag)
-        let (wr2x, wr2y, wr2z) = warp_spaghetti(ox - cs * 0.08 + rx * (0.28 + flap), oy + 0.44 + flap * 0.85, oz - sn * 0.08 + rz * (0.28 + flap), hole_x, hole_z, hole_r, spag)
-        draw_tri_world(mut fb_raw, mut zbuf, mut state, wr0x, wr0y, wr0z, wr2x, wr2y, wr2z, wr1x, wr1y, wr1z, cream, fog_col, cam_x, cam_y, cam_z, cam_dist, false)
-    } else {
-        draw_lowpoly_sphere_3d(mut fb_raw, mut zbuf, mut state, ox + rx * 0.18, oy + 0.56, oz + rz * 0.18, 0.09, 0.08, 0.09, wound_c, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
+
+    let ws_g: f32 = -1.0
+    while ws_g <= 1.0 {
+        if (ws_g < 0.0 && tear < 0.26) || (ws_g > 0.0 && tear < 0.52) {
+            draw_wing_tri(mut u, mut f, ox, oy, oz, cs, sn, ws_g, 0.10, -0.22, -0.08, 0.18, 0.28 + flap, 0.58, 0.56, 0.44 + flap * 0.85, cream)
+        } else {
+            char_sp(mut u, mut f, ox, oy, oz, cs, sn, 0.0, 0.56, 0.18 * ws_g, 0.09, 0.08, wound_c)
+        }
+        ws_g += 2.0
     }
 }
 
-/// Charming low-poly city pigeon with emerald neck band, head bob & flapping wings!
-pub fn draw_pigeon_3d(
-    mut fb_raw: [u32],
-    mut zbuf: [f32],
-    mut state: [f32],
-    ox: f32,
-    oy: f32,
-    oz: f32,
-    cs: f32,
-    sn: f32,
-    ph: f32,
-    st: u32,
-    fog_col: u32,
-    cam_x: f32,
-    cam_y: f32,
-    cam_z: f32,
-    cam_dist: f32,
-    hole_x: f32,
-    hole_z: f32,
-    hole_r: f32,
-    spag: f32,
-) {
-    let rx: f32 = -sn
-    let rz: f32 = cs
+/// Charming low-poly city pigeon!
+@overflow(wrap)
+pub fn draw_pigeon_3d(mut u: [u32], mut f: [f32], ox: f32, oy: f32, oz: f32, cs: f32, sn: f32, ph: f32, st: u32) {
     let body_c: u32 = pack_rgba(148, 162, 184)
     let slate_c: u32 = pack_rgba(88, 98, 118)
-    let neck_c: u32 = pack_rgba(72, 162, 138)
-    let beak_c: u32 = pack_rgba(248, 192, 68)
     let is_panic: bool = st == ES_FLEEING || st == ES_PULLING
     let fly_h: f32 = if is_panic { 0.35 + abs_f32(sin_f32(ph * 2.4)) * 0.25 } else { 0.0 }
     let flap: f32 = if is_panic { abs_f32(sin_f32(ph * 3.0)) * 0.32 } else { 0.0 }
-    let bob: f32 = sin_f32(ph * 2.0) * 0.06
+    let hf: f32 = 0.16 + sin_f32(ph * 2.0) * 0.06
     let by: f32 = oy + 0.28 + fly_h
 
-    draw_lowpoly_sphere_3d(mut fb_raw, mut zbuf, mut state, ox, by, oz, 0.19, 0.16, 0.19, body_c, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
-    // Fan tail
-    draw_cone_3d(mut fb_raw, mut zbuf, mut state, ox - cs * 0.14, by + 0.02, oz - sn * 0.14, ox - cs * 0.36, by + 0.06, oz - sn * 0.36, 0.10, slate_c, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
-    // Iridescent teal neck + bobbing head + tiny beak
-    let hx_w: f32 = ox + cs * (0.16 + bob)
-    let hz_w: f32 = oz + sn * (0.16 + bob)
-    draw_frustum_6(mut fb_raw, mut zbuf, mut state, ox + cs * 0.10, by + 0.08, oz + sn * 0.10, 0.09, 0.09, hx_w, by + 0.24, hz_w, 0.075, 0.075, cs, sn, neck_c, true, false, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
-    draw_lowpoly_sphere_3d(mut fb_raw, mut zbuf, mut state, hx_w + cs * 0.02, by + 0.28, hz_w + sn * 0.02, 0.085, 0.085, 0.085, body_c, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
-    draw_cone_3d(mut fb_raw, mut zbuf, mut state, hx_w + cs * 0.08, by + 0.28, hz_w + sn * 0.08, hx_w + cs * 0.18, by + 0.26, hz_w + sn * 0.18, 0.032, beak_c, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
+    sp_e(mut u, mut f, ox, by, oz, 0.19, 0.16, body_c)
+    char_tube(mut u, mut f, ox, by, oz, cs, sn, -0.14, 0.02, 0.0, -0.36, 0.06, 0.0, 0.10, 0.0, slate_c)
+    draw_frustum_6(mut u, mut f, ox + cs * 0.10, by + 0.08, oz + sn * 0.10, 0.09, 0.09, ox + cs * hf, by + 0.24, oz + sn * hf, 0.075, 0.075, cs, sn, pack_rgba(72, 162, 138), true, false)
+    char_sp(mut u, mut f, ox, by, oz, cs, sn, hf + 0.02, 0.28, 0.0, 0.085, 0.085, body_c)
+    char_tube(mut u, mut f, ox, by, oz, cs, sn, hf + 0.08, 0.28, 0.0, hf + 0.18, 0.26, 0.0, 0.032, 0.0, pack_rgba(248, 192, 68))
 
-    // Wings
-    let (wl0x, wl0y, wl0z) = warp_spaghetti(ox + cs * 0.06 - rx * 0.14, by + 0.06, oz + sn * 0.06 - rz * 0.14, hole_x, hole_z, hole_r, spag)
-    let (wl1x, wl1y, wl1z) = warp_spaghetti(ox - cs * 0.16 - rx * 0.14, by + 0.04, oz - sn * 0.16 - rz * 0.14, hole_x, hole_z, hole_r, spag)
-    let (wl2x, wl2y, wl2z) = warp_spaghetti(ox - cs * 0.06 - rx * (0.20 + flap), by - 0.02 + flap * 0.75, oz - sn * 0.06 - rz * (0.20 + flap), hole_x, hole_z, hole_r, spag)
-    draw_tri_world(mut fb_raw, mut zbuf, mut state, wl0x, wl0y, wl0z, wl1x, wl1y, wl1z, wl2x, wl2y, wl2z, slate_c, fog_col, cam_x, cam_y, cam_z, cam_dist, false)
-
-    let (wr0x, wr0y, wr0z) = warp_spaghetti(ox + cs * 0.06 + rx * 0.14, by + 0.06, oz + sn * 0.06 + rz * 0.14, hole_x, hole_z, hole_r, spag)
-    let (wr1x, wr1y, wr1z) = warp_spaghetti(ox - cs * 0.16 + rx * 0.14, by + 0.04, oz - sn * 0.16 + rz * 0.14, hole_x, hole_z, hole_r, spag)
-    let (wr2x, wr2y, wr2z) = warp_spaghetti(ox - cs * 0.06 + rx * (0.20 + flap), by - 0.02 + flap * 0.75, oz - sn * 0.06 + rz * (0.20 + flap), hole_x, hole_z, hole_r, spag)
-    draw_tri_world(mut fb_raw, mut zbuf, mut state, wr0x, wr0y, wr0z, wr2x, wr2y, wr2z, wr1x, wr1y, wr1z, slate_c, fog_col, cam_x, cam_y, cam_z, cam_dist, false)
+    let ws_p: f32 = -1.0
+    while ws_p <= 1.0 {
+        draw_wing_tri(mut u, mut f, ox, by, oz, cs, sn, ws_p, 0.06, -0.16, -0.06, 0.14, 0.20 + flap, 0.06, 0.04, -0.02 + flap * 0.75, slate_c)
+        ws_p += 2.0
+    }
 }
 
-/// Cute Donut County / Untitled Goose Game low-poly dog with snout, perky ears & wagging tail!
-pub fn draw_dog_3d(
-    mut fb_raw: [u32],
-    mut zbuf: [f32],
-    mut state: [f32],
-    ox: f32,
-    oy: f32,
-    oz: f32,
-    cs: f32,
-    sn: f32,
-    ph: f32,
-    st: u32,
-    fur_col: u32,
-    fog_col: u32,
-    cam_x: f32,
-    cam_y: f32,
-    cam_z: f32,
-    cam_dist: f32,
-    hole_x: f32,
-    hole_z: f32,
-    hole_r: f32,
-    spag: f32,
-) {
-    let rx: f32 = -sn
-    let rz: f32 = cs
+/// Cute Donut County / Untitled Goose Game low-poly dog!
+@overflow(wrap)
+pub fn draw_dog_3d(mut u: [u32], mut f: [f32], ox: f32, oy: f32, oz: f32, cs: f32, sn: f32, ph: f32, st: u32, fur_col: u32) {
     let is_flee: bool = st == ES_FLEEING
-    let tear: f32 = if st == ES_PULLING { spag } else { 0.0 }
+    let tear: f32 = if st == ES_PULLING { f[ST_RC_SPAG] } else { 0.0 }
     let wound_c: u32 = pack_rgba(186, 12, 24)
     let step: f32 = sin_f32(ph * 1.6) * (if is_flee { 0.22 } else { 0.12 })
     let wag: f32 = sin_f32(ph * 2.4) * 0.18
 
-    // 4 trotting legs (front legs rip off at 0.26, hind leg at 0.52)
-    if tear < 0.26 {
-        draw_limb_4(mut fb_raw, mut zbuf, mut state, ox + cs * 0.24 - rx * 0.14, oy + 0.36, oz + sn * 0.24 - rz * 0.14, ox + cs * (0.24 + step) - rx * 0.14, oy + 0.04, oz + sn * (0.24 + step) - rz * 0.14, 0.065, 0.05, fur_col, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
-        draw_limb_4(mut fb_raw, mut zbuf, mut state, ox + cs * 0.24 + rx * 0.14, oy + 0.36, oz + sn * 0.24 + rz * 0.14, ox + cs * (0.24 - step) + rx * 0.14, oy + 0.04, oz + sn * (0.24 - step) + rz * 0.14, 0.065, 0.05, fur_col, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
+    let li: u32 = 0
+    while li < 4 {
+        let show: bool = if li < 2 { tear < 0.26 } else if li == 2 { tear < 0.52 } else { true }
+        if show {
+            let fx_l: f32 = if li < 2 { 0.24 } else { -0.24 }
+            let sx_l: f32 = if (li & 1) == 0 { -0.14 } else { 0.14 }
+            let stp: f32 = if (li & 1) == 0 { step } else { -step }
+            char_tube(mut u, mut f, ox, oy, oz, cs, sn, fx_l, 0.36, sx_l, fx_l + stp, 0.04, sx_l, 0.065, 0.05, fur_col)
+        }
+        li += 1
     }
-    if tear < 0.52 {
-        draw_limb_4(mut fb_raw, mut zbuf, mut state, ox - cs * 0.24 - rx * 0.14, oy + 0.36, oz - sn * 0.24 - rz * 0.14, ox - cs * (0.24 + step) - rx * 0.14, oy + 0.04, oz - sn * (0.24 + step) - rz * 0.14, 0.065, 0.05, fur_col, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
-    }
-    draw_limb_4(mut fb_raw, mut zbuf, mut state, ox - cs * 0.24 + rx * 0.14, oy + 0.36, oz - sn * 0.24 + rz * 0.14, ox - cs * (0.24 - step) + rx * 0.14, oy + 0.04, oz - sn * (0.24 - step) + rz * 0.14, 0.065, 0.05, fur_col, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
 
-    // Plump torso + red collar band + shiny gold tag
     let torso_fur: u32 = if tear > 0.22 { lerp_rgba(fur_col, wound_c, clamp_f32((tear - 0.22) * 0.78, 0.0, 0.62)) } else { fur_col }
-    draw_limb_4(mut fb_raw, mut zbuf, mut state, ox - cs * 0.32, oy + 0.44, oz - sn * 0.32, ox + cs * 0.30, oy + 0.46, oz + sn * 0.30, 0.20, 0.21, torso_fur, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
-    draw_frustum_6(mut fb_raw, mut zbuf, mut state, ox + cs * 0.28, oy + 0.48, oz + sn * 0.28, 0.15, 0.15, ox + cs * 0.34, oy + 0.56, oz + sn * 0.34, 0.15, 0.15, cs, sn, pack_rgba(232, 46, 56), false, false, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
-    draw_lowpoly_sphere_3d(mut fb_raw, mut zbuf, mut state, ox + cs * 0.40, oy + 0.42, oz + sn * 0.40, 0.045, 0.045, 0.045, pack_rgba(255, 214, 72), fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
+    char_tube(mut u, mut f, ox, oy, oz, cs, sn, -0.32, 0.44, 0.0, 0.30, 0.46, 0.0, 0.20, 0.21, torso_fur)
+    draw_frustum_6(mut u, mut f, ox + cs * 0.28, oy + 0.48, oz + sn * 0.28, 0.15, 0.15, ox + cs * 0.34, oy + 0.56, oz + sn * 0.34, 0.15, 0.15, cs, sn, pack_rgba(232, 46, 56), false, false)
+    char_sp(mut u, mut f, ox, oy, oz, cs, sn, 0.40, 0.42, 0.0, 0.045, 0.045, pack_rgba(255, 214, 72))
 
-    // Head (rips off at tear >= 0.74!)
-    let hx_w: f32 = ox + cs * 0.38
-    let hz_w: f32 = oz + sn * 0.38
     if tear < 0.74 {
-        draw_lowpoly_sphere_3d(mut fb_raw, mut zbuf, mut state, hx_w, oy + 0.68, hz_w, 0.17, 0.16, 0.17, fur_col, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
-        let eye_d: u32 = pack_rgba(28, 22, 22)
-        draw_lowpoly_sphere_3d(mut fb_raw, mut zbuf, mut state, hx_w + cs * 0.13 - rx * 0.075, oy + 0.72, hz_w + sn * 0.13 - rz * 0.075, 0.028, 0.028, 0.028, eye_d, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
-        draw_lowpoly_sphere_3d(mut fb_raw, mut zbuf, mut state, hx_w + cs * 0.13 + rx * 0.075, oy + 0.72, hz_w + sn * 0.13 + rz * 0.075, 0.028, 0.028, 0.028, eye_d, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
-        draw_cone_3d(mut fb_raw, mut zbuf, mut state, hx_w + cs * 0.12, oy + 0.64, hz_w + sn * 0.12, hx_w + cs * 0.32, oy + 0.62, hz_w + sn * 0.32, 0.085, scale_rgba(fur_col, 1.08), fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
-        draw_lowpoly_sphere_3d(mut fb_raw, mut zbuf, mut state, hx_w + cs * 0.32, oy + 0.62, hz_w + sn * 0.32, 0.04, 0.04, 0.04, pack_rgba(32, 26, 26), fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
-        draw_cone_3d(mut fb_raw, mut zbuf, mut state, hx_w - rx * 0.10, oy + 0.78, hz_w - rz * 0.10, hx_w - rx * 0.16, oy + 0.96, hz_w - rz * 0.16, 0.055, scale_rgba(fur_col, 0.86), fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
-        draw_cone_3d(mut fb_raw, mut zbuf, mut state, hx_w + rx * 0.10, oy + 0.78, hz_w + rz * 0.10, hx_w + rx * 0.16, oy + 0.96, hz_w + rz * 0.16, 0.055, scale_rgba(fur_col, 0.86), fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
+        char_sp(mut u, mut f, ox, oy, oz, cs, sn, 0.38, 0.68, 0.0, 0.17, 0.16, fur_col)
+        sym_eyes(mut u, mut f, ox + cs * 0.38, oy + 0.72, oz + sn * 0.38, cs, sn, 0.13, 0.075, 0.028, pack_rgba(28, 22, 22))
+        char_tube(mut u, mut f, ox, oy, oz, cs, sn, 0.50, 0.64, 0.0, 0.70, 0.62, 0.0, 0.085, 0.0, scale_rgba(fur_col, 1.08))
+        char_sp(mut u, mut f, ox, oy, oz, cs, sn, 0.70, 0.62, 0.0, 0.04, 0.04, pack_rgba(32, 26, 26))
+        let es: f32 = -1.0
+        while es <= 1.0 {
+            char_tube(mut u, mut f, ox, oy, oz, cs, sn, 0.38, 0.78, 0.10 * es, 0.38, 0.96, 0.16 * es, 0.055, 0.0, scale_rgba(fur_col, 0.86))
+            es += 2.0
+        }
     } else {
-        draw_lowpoly_sphere_3d(mut fb_raw, mut zbuf, mut state, ox + cs * 0.32, oy + 0.52, oz + sn * 0.32, 0.13, 0.11, 0.13, wound_c, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
+        char_sp(mut u, mut f, ox, oy, oz, cs, sn, 0.32, 0.52, 0.0, 0.13, 0.11, wound_c)
     }
-
-    // Wagging tail
-    draw_cone_3d(mut fb_raw, mut zbuf, mut state, ox - cs * 0.32, oy + 0.48, oz - sn * 0.32, ox - cs * 0.56 + rx * wag, oy + 0.72, oz - sn * 0.56 + rz * wag, 0.065, fur_col, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
+    char_tube(mut u, mut f, ox, oy, oz, cs, sn, -0.32, 0.48, 0.0, -0.56, 0.72, wag, 0.065, 0.0, fur_col)
 }
 
-/// High-detail low-poly vehicles (wheels + silver hubs, chrome bumpers, grilles, headlights, brake lights, sloped glass cabins, police lightbars, taxi signs, bus AC units & mullions!).
-priv fn draw_vehicle_3d(
-    mut fb_raw: [u32],
-    mut zbuf: [f32],
-    mut state: [f32],
-    ox: f32,
-    oy: f32,
-    oz: f32,
-    cs: f32,
-    sn: f32,
-    kind: u32,
-    col: u32,
-    elapsed: f32,
-    fog_col: u32,
-    cam_x: f32,
-    cam_y: f32,
-    cam_z: f32,
-    cam_dist: f32,
-    hole_x: f32,
-    hole_z: f32,
-    hole_r: f32,
-    spag: f32,
-) {
-    let rx: f32 = -sn
-    let rz: f32 = cs
+// Data-driven vehicle detail boxes: (lx, ly, lz, hx, hy, hz) in 0.04m units (i8!) + (ct_id, cs_id, flags)
+const VEH_F: [i8; 126] = [
+    // Bus: 0..8
+    4, 50, 0, 101, 9, 36,       108, 61, 0, 2, 4, 20,        -35, 70, 0, 24, 5, 18,       40, 70, 0, 21, 5, 17,
+    109, 14, 0, 4, 4, 35,      -109, 14, 0, 4, 4, 35,        108, 22, 24, 2, 4, 6,       -108, 23, 24, 2, 5, 6,
+    // Van: 8..14
+    6, 37, 0, 59, 7, 29,        63, 36, 0, 2, 9, 24,         -8, 51, 0, 41, 2, 22,
+    64, 14, 0, 3, 3, 27,        64, 22, 18, 2, 3, 5,         -64, 22, 18, 2, 4, 5,
+    // Car common: 14..20
+    13, 31, 28, 3, 2, 3,        57, 13, 0, 3, 3, 26,         -57, 13, 0, 3, 3, 26,
+    56, 20, 0, 2, 4, 11,        56, 20, 18, 2, 3, 5,         -56, 21, 18, 2, 3, 5,
+    // Taxi: 20..21
+    0, 21, 0, 57, 2, 27,
+]
+const VEH_M: [u8; 63] = [
+    // Bus 0..8
+    1, 1, 32,   5, 6, 37,   7, 8, 40,   7, 8, 40,
+    0, 0, 20,   0, 0, 20,   2, 2, 23,   3, 3, 23,
+    // Van 8..14
+    9, 9, 40,   1, 1, 36,   0, 4, 36,
+    0, 0, 20,   2, 2, 23,   3, 3, 23,
+    // Car common 14..20
+    10, 10, 38, 0, 0, 20,   0, 0, 20,
+    4, 4, 20,   2, 2, 23,   3, 3, 23,
+    // Taxi 20..21
+    11, 11, 36,
+]
+@overflow(wrap)
+priv fn draw_veh_parts(mut u: [u32], mut f: [f32], ox: f32, oy: f32, oz: f32, cs: f32, sn: f32, i0: u64, i1: u64, wreck_c: u32, tear: f32, hi_det: bool, mid_det: bool) {
+    let i: u64 = i0
+    while i < i1 && i < 21 {
+        let mo: u64 = i * 3
+        let fl: u8 = VEH_M[mo + 2]
+        let ok_t: bool = ((fl & 16) == 0 || tear < 0.24) && ((fl & 32) == 0 || tear < 0.48)
+        let ok_d: bool = ((fl & 4) == 0 || hi_det) && ((fl & 8) == 0 || mid_det)
+        if ok_t && ok_d {
+            let fo: u64 = i * 6
+            let lx: f32 = VEH_F[fo].to_f32() * 0.04; let ly: f32 = VEH_F[fo + 1].to_f32() * 0.04; let lz: f32 = VEH_F[fo + 2].to_f32() * 0.04
+            let hx: f32 = VEH_F[fo + 3].to_f32() * 0.04; let hy: f32 = VEH_F[fo + 4].to_f32() * 0.04; let hz: f32 = VEH_F[fo + 5].to_f32() * 0.04
+            let cti: u64 = VEH_M[mo].to_u64(); let csi: u64 = VEH_M[mo + 1].to_u64()
+            let ct: u32 = if cti == 10 { wreck_c } else { rgb_at(G_PAL, 22 + (cti % 12)) }
+            let cs_c: u32 = if csi == 10 { wreck_c } else { rgb_at(G_PAL, 22 + (csi % 12)) }
+            let em: bool = (fl & 1) != 0
+            if (fl & 2) != 0 {
+                vbox_pair(mut u, mut f, ox, oy, oz, cs, sn, lx, ly, lz, hx, hy, hz, ct, em)
+            } else {
+                vbox(mut u, mut f, ox, oy, oz, cs, sn, lx, ly, lz, hx, hy, hz, ct, cs_c, em)
+            }
+        }
+        i += 1
+    }
+}
+
+/// High-detail low-poly vehicles with sub-pixel detail culling when zoomed far out!
+@overflow(wrap)
+pub fn draw_vehicle_3d(mut u: [u32], mut f: [f32], ox: f32, oy: f32, oz: f32, cs: f32, sn: f32, kind: u32, col: u32, elapsed: f32, px_per_m: f32) {
+    if f.len() < 256 { return }
+    let rx: f32 = -sn; let rz: f32 = cs
     let tire_c: u32 = pack_rgba(40, 42, 48)
     let hub_c: u32 = pack_rgba(196, 204, 214)
-    let chrome_c: u32 = pack_rgba(214, 222, 232)
     let glass_c: u32 = pack_rgba(148, 224, 250)
-    let head_c: u32 = pack_rgba(255, 246, 188)
-    let tail_c: u32 = pack_rgba(255, 48, 52)
     let grille_c: u32 = pack_rgba(48, 52, 60)
-    let tear: f32 = spag
+    let tear: f32 = f[ST_RC_SPAG]
     let wreck_c: u32 = if tear > 0.35 { lerp_rgba(col, pack_rgba(78, 84, 96), clamp_f32((tear - 0.35) * 0.65, 0.0, 0.42)) } else { col }
     let body_scale_x: f32 = if tear > 0.70 { 0.62 } else { 1.0 }
+    let hi_det: bool = px_per_m >= 5.0
+    let mid_det: bool = px_per_m >= 2.8
 
-    if kind == VK_BUS {
-        // 6 chunky bus wheels with silver hubcaps (ripped off at tear >= 0.24)
-        if tear < 0.24 {
-            let wx_arr: [f32; 3] = [2.75, -1.75, -3.05]
-            let ai: u64 = 0
-            while ai < 3 {
-                let fx: f32 = wx_arr[ai]
-                let s: f32 = -1.0
-                while s <= 1.0 {
-                    let wx: f32 = ox + cs * fx + rx * s * 1.38
-                    let wz: f32 = oz + sn * fx + rz * s * 1.38
-                    draw_lowpoly_sphere_3d(mut fb_raw, mut zbuf, mut state, wx, oy + 0.44, wz, 0.46, 0.44, 0.46, tire_c, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
-                    draw_lowpoly_sphere_3d(mut fb_raw, mut zbuf, mut state, wx + rx * s * 0.24, oy + 0.44, wz + rz * s * 0.24, 0.22, 0.22, 0.22, hub_c, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
-                    s += 2.0
-                }
-                ai += 1
+    if tear < 0.24 && mid_det {
+        let is_bus: bool = kind == VK_BUS
+        let s_w: f32 = if is_bus { 1.38 } else if kind == VK_VAN { 1.12 } else { 1.04 }
+        let wr: f32 = if is_bus { 0.45 } else { 0.36 }
+        let n_ax: u64 = if is_bus { 3 } else { 2 }
+        let ai: u64 = 0
+        while ai < n_ax {
+            let fx: f32 = if is_bus { if ai == 0 { 2.75 } else if ai == 1 { -1.75 } else { -3.05 } } else { (if ai == 0 { 1.0 } else { -1.0 }) * (if kind == VK_VAN { 1.52 } else { 1.32 }) }
+            let s: f32 = -1.0
+            while s <= 1.0 {
+                let wx: f32 = ox + cs * fx + rx * s * s_w; let wz: f32 = oz + sn * fx + rz * s * s_w
+                sp_u(mut u, mut f, wx, oy + wr, wz, wr, tire_c)
+                if hi_det { sp_u(mut u, mut f, wx + rx * s * (wr * 0.53), oy + wr, wz + rz * s * (wr * 0.53), wr * 0.49, hub_c) }
+                s += 2.0
             }
+            ai += 1
         }
-        // Main body + roof cap (roof & glass shear off at tear >= 0.48!)
-        let bus_h: f32 = if tear < 0.48 { 1.12 } else { 0.74 }
-        draw_box_3d(mut fb_raw, mut zbuf, mut state, ox, oy + 0.40 + bus_h, oz, 4.3 * body_scale_x, bus_h, 1.38, cs, sn, if tear >= 0.48 { pack_rgba(58, 64, 74) } else { scale_rgba(wreck_c, 1.10) }, wreck_c, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag, 3, false)
-        if tear < 0.48 {
-            draw_box_3d(mut fb_raw, mut zbuf, mut state, ox + cs * 0.15, oy + 1.98, oz + sn * 0.15, 4.02, 0.36, 1.43, cs, sn, glass_c, glass_c, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag, 1, false)
+    }
+
+    if kind == VK_BUS || kind == VK_VAN {
+        let is_bus: bool = kind == VK_BUS
+        let vh_y: f32 = if is_bus { if tear < 0.48 { 1.12 } else { 0.74 } } else if tear < 0.48 { 0.80 } else { 0.52 }
+        let ct_v: u32 = if tear >= 0.48 { pack_rgba(58, 64, 74) } else { scale_rgba(wreck_c, if is_bus { 1.10 } else { 1.08 }) }
+        draw_box_3d(mut u, mut f, ox, oy + (if is_bus { 0.40 } else { 0.36 }) + vh_y, oz, (if is_bus { 4.3 } else { 2.55 }) * body_scale_x, vh_y, if is_bus { 1.38 } else { 1.12 }, cs, sn, ct_v, wreck_c, if is_bus { 3 } else { 2 }, false)
+        draw_veh_parts(mut u, mut f, ox, oy, oz, cs, sn, if is_bus { 0 } else { 8 }, if is_bus { 8 } else { 14 }, wreck_c, tear, hi_det, mid_det)
+        if is_bus && tear < 0.48 && hi_det {
             let mp: f32 = -2.8
             while mp <= 2.9 {
-                draw_box_3d(mut fb_raw, mut zbuf, mut state, ox + cs * mp, oy + 1.98, oz + sn * mp, 0.11, 0.38, 1.46, cs, sn, wreck_c, scale_rgba(wreck_c, 0.92), fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag, 1, false)
+                vbox(mut u, mut f, ox, oy, oz, cs, sn, mp, 1.98, 0.0, 0.11, 0.38, 1.46, wreck_c, scale_rgba(wreck_c, 0.92), false)
                 mp += 1.4
             }
-            draw_box_3d(mut fb_raw, mut zbuf, mut state, ox - cs * 1.4, oy + 2.78, oz - sn * 1.4, 0.95, 0.18, 0.72, cs, sn, pack_rgba(246, 248, 250), pack_rgba(218, 222, 228), fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag, 1, false)
-            draw_box_3d(mut fb_raw, mut zbuf, mut state, ox + cs * 1.6, oy + 2.78, oz + sn * 1.6, 0.85, 0.18, 0.68, cs, sn, pack_rgba(246, 248, 250), pack_rgba(218, 222, 228), fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag, 1, false)
-            draw_box_3d(mut fb_raw, mut zbuf, mut state, ox + cs * 4.30, oy + 2.42, oz + sn * 4.30, 0.08, 0.14, 0.78, cs, sn, pack_rgba(255, 198, 62), pack_rgba(255, 184, 42), fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag, 1, true)
-        }
-        if tear < 0.24 {
-            draw_box_3d(mut fb_raw, mut zbuf, mut state, ox + cs * 4.34, oy + 0.54, oz + sn * 4.34, 0.14, 0.14, 1.38, cs, sn, chrome_c, chrome_c, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag, 1, false)
-            draw_box_3d(mut fb_raw, mut zbuf, mut state, ox - cs * 4.34, oy + 0.54, oz - sn * 4.34, 0.14, 0.14, 1.38, cs, sn, chrome_c, chrome_c, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag, 1, false)
-            draw_box_3d(mut fb_raw, mut zbuf, mut state, ox + cs * 4.32 - rx * 0.96, oy + 0.88, oz + sn * 4.32 - rz * 0.96, 0.08, 0.15, 0.22, cs, sn, head_c, head_c, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag, 1, true)
-            draw_box_3d(mut fb_raw, mut zbuf, mut state, ox + cs * 4.32 + rx * 0.96, oy + 0.88, oz + sn * 4.32 + rz * 0.96, 0.08, 0.15, 0.22, cs, sn, head_c, head_c, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag, 1, true)
-            draw_box_3d(mut fb_raw, mut zbuf, mut state, ox - cs * 4.32 - rx * 0.96, oy + 0.92, oz - sn * 4.32 - rz * 0.96, 0.08, 0.18, 0.22, cs, sn, tail_c, tail_c, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag, 1, true)
-            draw_box_3d(mut fb_raw, mut zbuf, mut state, ox - cs * 4.32 + rx * 0.96, oy + 0.92, oz - sn * 4.32 + rz * 0.96, 0.08, 0.18, 0.22, cs, sn, tail_c, tail_c, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag, 1, true)
         }
         return
     }
 
-    // 4 chunky tires with silver hubcaps (ripped off at tear >= 0.24)
-    if tear < 0.24 {
-        let fx_w: f32 = if kind == VK_VAN { 1.52 } else { 1.32 }
-        let s_w: f32 = if kind == VK_VAN { 1.12 } else { 1.04 }
-        let f_s: f32 = -1.0
-        while f_s <= 1.0 {
-            let r_s: f32 = -1.0
-            while r_s <= 1.0 {
-                let wx: f32 = ox + cs * (f_s * fx_w) + rx * (r_s * s_w)
-                let wz: f32 = oz + sn * (f_s * fx_w) + rz * (r_s * s_w)
-                draw_lowpoly_sphere_3d(mut fb_raw, mut zbuf, mut state, wx, oy + 0.36, wz, 0.36, 0.36, 0.36, tire_c, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
-                draw_lowpoly_sphere_3d(mut fb_raw, mut zbuf, mut state, wx + rx * r_s * 0.19, oy + 0.36, wz + rz * r_s * 0.19, 0.18, 0.18, 0.18, hub_c, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
-                r_s += 2.0
-            }
-            f_s += 2.0
-        }
-    }
-
-    if kind == VK_VAN {
-        let vh_y: f32 = if tear < 0.48 { 0.80 } else { 0.52 }
-        draw_box_3d(mut fb_raw, mut zbuf, mut state, ox, oy + 0.36 + vh_y, oz, 2.55 * body_scale_x, vh_y, 1.12, cs, sn, if tear >= 0.48 { pack_rgba(58, 64, 74) } else { scale_rgba(wreck_c, 1.08) }, wreck_c, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag, 2, false)
-        if tear < 0.48 {
-            draw_box_3d(mut fb_raw, mut zbuf, mut state, ox + cs * 0.25, oy + 1.46, oz + sn * 0.25, 2.34, 0.26, 1.16, cs, sn, pack_rgba(92, 168, 212), pack_rgba(92, 168, 212), fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag, 1, false)
-            draw_box_3d(mut fb_raw, mut zbuf, mut state, ox + cs * 2.52, oy + 1.44, oz + sn * 2.52, 0.08, 0.34, 0.94, cs, sn, glass_c, glass_c, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag, 1, false)
-            draw_box_3d(mut fb_raw, mut zbuf, mut state, ox - cs * 0.3, oy + 2.04, oz - sn * 0.3, 1.65, 0.07, 0.86, cs, sn, chrome_c, grille_c, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag, 1, false)
-        }
-        if tear < 0.24 {
-            draw_box_3d(mut fb_raw, mut zbuf, mut state, ox + cs * 2.56, oy + 0.56, oz + sn * 2.56, 0.12, 0.12, 1.08, cs, sn, chrome_c, chrome_c, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag, 1, false)
-            draw_box_3d(mut fb_raw, mut zbuf, mut state, ox + cs * 2.54 - rx * 0.72, oy + 0.86, oz + sn * 2.54 - rz * 0.72, 0.08, 0.12, 0.20, cs, sn, head_c, head_c, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag, 1, true)
-            draw_box_3d(mut fb_raw, mut zbuf, mut state, ox + cs * 2.54 + rx * 0.72, oy + 0.86, oz + sn * 2.54 + rz * 0.72, 0.08, 0.12, 0.20, cs, sn, head_c, head_c, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag, 1, true)
-            draw_box_3d(mut fb_raw, mut zbuf, mut state, ox - cs * 2.54 - rx * 0.72, oy + 0.86, oz - sn * 2.54 - rz * 0.72, 0.08, 0.14, 0.18, cs, sn, tail_c, tail_c, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag, 1, true)
-            draw_box_3d(mut fb_raw, mut zbuf, mut state, ox - cs * 2.54 + rx * 0.72, oy + 0.86, oz - sn * 2.54 + rz * 0.72, 0.08, 0.14, 0.18, cs, sn, tail_c, tail_c, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag, 1, true)
-        }
-        return
-    }
-
-    // Sedan / Taxi / Police lower sculpted body (shears in half at tear >= 0.70!)
-    draw_box_3d(mut fb_raw, mut zbuf, mut state, ox, oy + 0.74, oz, 2.24 * body_scale_x, 0.38, 1.05, cs, sn, if tear >= 0.48 { pack_rgba(58, 64, 74) } else { scale_rgba(wreck_c, 1.12) }, wreck_c, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag, 3, false)
-    let cx_c: f32 = ox - cs * 0.15
-    let cz_c: f32 = oz - sn * 0.15
+    draw_box_3d(mut u, mut f, ox, oy + 0.74, oz, 2.24 * body_scale_x, 0.38, 1.05, cs, sn, if tear >= 0.48 { pack_rgba(58, 64, 74) } else { scale_rgba(wreck_c, 1.12) }, wreck_c, 3, false)
+    let cx_c: f32 = ox - cs * 0.15; let cz_c: f32 = oz - sn * 0.15
     if tear < 0.48 {
-        draw_frustum_6(mut fb_raw, mut zbuf, mut state, cx_c, oy + 1.08, cz_c, 1.48, 1.02, cx_c, oy + 1.72, cz_c, 1.05, 0.82, cs, sn, glass_c, false, false, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
         let roof_c: u32 = if kind == VK_POLICE { pack_rgba(246, 248, 252) } else { scale_rgba(wreck_c, 1.16) }
-        draw_box_3d(mut fb_raw, mut zbuf, mut state, cx_c, oy + 1.76, cz_c, 0.96, 0.07, 0.74, cs, sn, roof_c, roof_c, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag, 1, false)
-        draw_box_3d(mut fb_raw, mut zbuf, mut state, ox + cs * 0.52 - rx * 1.10, oy + 1.22, oz + sn * 0.52 - rz * 1.10, 0.10, 0.08, 0.12, cs, sn, wreck_c, wreck_c, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag, 1, false)
-        draw_box_3d(mut fb_raw, mut zbuf, mut state, ox + cs * 0.52 + rx * 1.10, oy + 1.22, oz + sn * 0.52 + rz * 1.10, 0.10, 0.08, 0.12, cs, sn, wreck_c, wreck_c, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag, 1, false)
+        if mid_det {
+            draw_frustum_6(mut u, mut f, cx_c, oy + 1.08, cz_c, 1.48, 1.02, cx_c, oy + 1.72, cz_c, 1.05, 0.82, cs, sn, glass_c, false, false)
+            vbox(mut u, mut f, cx_c, oy, cz_c, cs, sn, 0.0, 1.76, 0.0, 0.96, 0.07, 0.74, roof_c, roof_c, false)
+        } else {
+            vbox(mut u, mut f, cx_c, oy, cz_c, cs, sn, 0.0, 1.40, 0.0, 1.15, 0.32, 0.86, roof_c, glass_c, false)
+        }
     }
-    if tear < 0.24 {
-        draw_box_3d(mut fb_raw, mut zbuf, mut state, ox + cs * 2.28, oy + 0.52, oz + sn * 2.28, 0.10, 0.11, 1.02, cs, sn, chrome_c, chrome_c, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag, 1, false)
-        draw_box_3d(mut fb_raw, mut zbuf, mut state, ox - cs * 2.28, oy + 0.52, oz - sn * 2.28, 0.10, 0.11, 1.02, cs, sn, chrome_c, chrome_c, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag, 1, false)
-        draw_box_3d(mut fb_raw, mut zbuf, mut state, ox + cs * 2.24, oy + 0.78, oz + sn * 2.24, 0.06, 0.14, 0.44, cs, sn, grille_c, grille_c, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag, 1, false)
-        draw_box_3d(mut fb_raw, mut zbuf, mut state, ox + cs * 2.24 - rx * 0.72, oy + 0.80, oz + sn * 2.24 - rz * 0.72, 0.08, 0.12, 0.18, cs, sn, head_c, head_c, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag, 1, true)
-        draw_box_3d(mut fb_raw, mut zbuf, mut state, ox + cs * 2.24 + rx * 0.72, oy + 0.80, oz + sn * 2.24 + rz * 0.72, 0.08, 0.12, 0.18, cs, sn, head_c, head_c, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag, 1, true)
-        draw_box_3d(mut fb_raw, mut zbuf, mut state, ox - cs * 2.24 - rx * 0.72, oy + 0.82, oz - sn * 2.24 - rz * 0.72, 0.08, 0.12, 0.20, cs, sn, tail_c, tail_c, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag, 1, true)
-        draw_box_3d(mut fb_raw, mut zbuf, mut state, ox - cs * 2.24 + rx * 0.72, oy + 0.82, oz - sn * 2.24 + rz * 0.72, 0.08, 0.12, 0.20, cs, sn, tail_c, tail_c, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag, 1, true)
-    }
+    draw_veh_parts(mut u, mut f, ox, oy, oz, cs, sn, 14, 20, wreck_c, tear, hi_det, mid_det)
 
-    if tear < 0.48 {
+    if tear < 0.48 && mid_det {
         if kind == VK_TAXI {
-            draw_box_3d(mut fb_raw, mut zbuf, mut state, ox, oy + 0.82, oz, 2.26, 0.08, 1.07, cs, sn, pack_rgba(32, 32, 36), pack_rgba(32, 32, 36), fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag, 1, false)
-            draw_box_3d(mut fb_raw, mut zbuf, mut state, cx_c, oy + 1.94, cz_c, 0.24, 0.14, 0.34, cs, sn, pack_rgba(255, 244, 118), pack_rgba(255, 224, 62), fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag, 1, true)
+            draw_veh_parts(mut u, mut f, ox, oy, oz, cs, sn, 20, 21, wreck_c, tear, hi_det, mid_det)
+            vbox(mut u, mut f, cx_c, oy, cz_c, cs, sn, 0.0, 1.94, 0.0, 0.24, 0.14, 0.34, pack_rgba(255, 244, 118), pack_rgba(255, 224, 62), true)
         } else if kind == VK_POLICE {
             let flip: bool = ((elapsed * 6.5).to_u32() & 1) == 0
-            let left_c: u32 = if flip { pack_rgba(255, 36, 48) } else { pack_rgba(68, 22, 28) }
-            let right_c: u32 = if flip { pack_rgba(22, 34, 68) } else { pack_rgba(48, 138, 255) }
-            draw_box_3d(mut fb_raw, mut zbuf, mut state, cx_c - rx * 0.26, oy + 1.96, cz_c - rz * 0.26, 0.18, 0.12, 0.24, cs, sn, left_c, left_c, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag, 1, flip)
-            draw_box_3d(mut fb_raw, mut zbuf, mut state, cx_c + rx * 0.26, oy + 1.96, cz_c + rz * 0.26, 0.18, 0.12, 0.24, cs, sn, right_c, right_c, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag, 1, !flip)
-            draw_box_3d(mut fb_raw, mut zbuf, mut state, ox + cs * 2.40, oy + 0.68, oz + sn * 2.40, 0.08, 0.26, 0.48, cs, sn, grille_c, grille_c, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag, 1, false)
+            let ls: f32 = -0.26
+            while ls <= 0.27 {
+                let on: bool = if ls < 0.0 { flip } else { !flip }
+                let lc: u32 = if ls < 0.0 { if on { pack_rgba(255, 36, 48) } else { pack_rgba(68, 22, 28) } } else if on { pack_rgba(48, 138, 255) } else { pack_rgba(22, 34, 68) }
+                vbox(mut u, mut f, cx_c, oy, cz_c, cs, sn, 0.0, 1.96, ls, 0.18, 0.12, 0.24, lc, lc, on)
+                ls += 0.52
+            }
+            if hi_det { vbox(mut u, mut f, ox, oy, oz, cs, sn, 2.40, 0.68, 0.0, 0.08, 0.26, 0.48, grille_c, grille_c, false) }
         }
     }
 }
 
-/// Seamless liquid fluid ribbon segment between (sx0,sy0,r0) and (sx1,sy1,r1) — zero straw caps or joints!
-pub fn splat_fluid_ribbon(
-    mut fb_raw: [u32],
-    mut zbuf: [f32],
-    sx0: f32,
-    sy0: f32,
-    sx1: f32,
-    sy1: f32,
-    cz: f32,
-    r0: f32,
-    r1: f32,
+/// Glossy 3D-shaded sphere splat (uses inverse-Z `zbuf`)!
+@overflow(wrap)
+pub fn splat_sphere_glossy(
+    mut u: [u32],
+    mut f: [f32],
+    sx: i32,
+    sy: i32,
+    iz_s: f32,
+    rad: i32,
     base_col: u32,
-    is_foam: bool,
 ) {
-    let w_i: i32 = FB_W.to_i32()
-    let h_i: i32 = FB_H.to_i32()
-    let dx_s: f32 = sx1 - sx0
-    let dy_s: f32 = sy1 - sy0
-    let raw_len: f32 = sqrt_f32(dx_s * dx_s + dy_s * dy_s)
-    if raw_len > 68.0 { return }
-    let seg_len: f32 = max_f32(0.5, raw_len)
-    let ex: f32 = sx1
-    let ey: f32 = sy1
-    let seg_dx: f32 = ex - sx0
-    let seg_dy: f32 = ey - sy0
-    let len2: f32 = seg_dx * seg_dx + seg_dy * seg_dy + 0.0001
-    let inv_len: f32 = 1.0 / seg_len
-    let nx_s: f32 = -seg_dy * inv_len
-    let ny_s: f32 = seg_dx * inv_len
-
-    let r_max: f32 = clamp_f32(max_f32(r0, r1), 0.7, 5.2)
-    let pad: f32 = r_max + 1.2
-    let x0_i: i32 = clamp_f32(min_f32(sx0, ex) - pad, 0.0, (w_i - 1).to_f32()).to_i32()
-    let x1_i: i32 = clamp_f32(max_f32(sx0, ex) + pad, 0.0, (w_i - 1).to_f32()).to_i32()
-    let y0_i: i32 = clamp_f32(min_f32(sy0, ey) - pad, 0.0, (h_i - 1).to_f32()).to_i32()
-    let y1_i: i32 = clamp_f32(max_f32(sy0, ey) + pad, 0.0, (h_i - 1).to_f32()).to_i32()
-
-    let deep_c: u32 = scale_rgba(base_col, if is_foam { 0.88 } else { 0.68 })
-    let core_c: u32 = scale_rgba(base_col, 1.06)
-    let bright_c: u32 = lerp_rgba(base_col, pack_rgba(255, 58, 72), 0.36)
-    let spec_c: u32 = if is_foam { pack_rgba(255, 252, 250) } else { pack_rgba(255, 206, 214) }
-    let ldx: f32 = -0.60
-    let ldy: f32 = -0.80
-
-    let py: i32 = y0_i
-    while py <= y1_i {
-        let pfy: f32 = py.to_f32() + 0.5
+    if u.len() < FB_PIXELS || f.len() < OFF_ZBUF + FB_PIXELS { return }
+    let w_i: i32 = FB_W.to_i32(); let h_i: i32 = FB_H.to_i32()
+    let r: i32 = if rad < 1 { 1 } else if rad > 8 { 8 } else { rad }
+    let r2: f32 = (r * r).to_f32()
+    let inv_r: f32 = 1.0 / r.to_f32()
+    let inv_r2: f32 = 1.0 / r2
+    let py0: i32 = sy - r; if py0 < 0 { py0 = 0 }
+    let py1: i32 = sy + r; if py1 >= h_i { py1 = h_i - 1 }
+    let px0: i32 = sx - r; if px0 < 0 { px0 = 0 }
+    let px1: i32 = sx + r; if px1 >= w_i { px1 = w_i - 1 }
+    let py: i32 = py0
+    while py <= py1 {
         let row: u64 = py.to_u64() * FB_W
-        let px: i32 = x0_i
-        while px <= x1_i {
-            let pfx: f32 = px.to_f32() + 0.5
-            let apx: f32 = pfx - sx0
-            let apy: f32 = pfy - sy0
-            let t: f32 = clamp_f32((apx * seg_dx + apy * seg_dy) / len2, 0.0, 1.0)
-            let qx: f32 = sx0 + seg_dx * t
-            let qy: f32 = sy0 + seg_dy * t
-            let rx: f32 = pfx - qx
-            let ry: f32 = pfy - qy
-            let d2: f32 = rx * rx + ry * ry
-            let rad: f32 = clamp_f32(r0 + (r1 - r0) * t, 0.65, 5.2)
-            let rad_aa: f32 = rad + 0.85
-            if d2 <= rad_aa * rad_aa {
+        let dy_f: f32 = (py - sy).to_f32()
+        let dy2: f32 = dy_f * dy_f
+        let px: i32 = px0
+        while px <= px1 {
+            let dx_f: f32 = (px - sx).to_f32()
+            let d2: f32 = dx_f * dx_f + dy2
+            if d2 <= r2 {
                 let pidx: u64 = row + px.to_u64()
-                if cz <= zbuf[pidx] + 0.45 {
-                    let dist: f32 = sqrt_f32(d2)
-                    let cov: f32 = smoothstep_f32(rad_aa, max_f32(0.0, rad - 0.55), dist)
-                    if cov > 0.04 {
-                        let inv_r: f32 = 1.0 / max_f32(0.45, rad)
-                        // Lateral-only signed shading (NO dark circles across segment joints!)
-                        let perp_n: f32 = abs_f32(rx * nx_s + ry * ny_s) * inv_r
-                        let lit_side: f32 = (rx * ldx + ry * ldy) * inv_r
-                        let col: u32 = core_c
-                        if !is_foam && lit_side > 0.22 && lit_side < 0.64 && perp_n < 0.72 {
-                            col = lerp_rgba(bright_c, spec_c, clamp_f32((lit_side - 0.22) * 1.9, 0.0, 0.72))
-                        } else if lit_side > 0.0 {
-                            col = lerp_rgba(core_c, bright_c, lit_side * 0.55)
+                if iz_s > f[OFF_ZBUF + pidx] {
+                    f[OFF_ZBUF + pidx] = iz_s
+                    if r <= 1 {
+                        u[pidx] = base_col
+                    } else {
+                        let nx: f32 = dx_f * inv_r
+                        let ny: f32 = -dy_f * inv_r
+                        let nz: f32 = sqrt_f32(max_f32(0.0, 1.0 - d2 * inv_r2))
+                        let sx_v: f32 = nx + 0.36; let sy_v: f32 = ny - 0.42
+                        if (sx_v * sx_v + sy_v * sy_v) < 0.14 && nz > 0.65 {
+                            u[pidx] = pack_rgba(255, 228, 232)
                         } else {
-                            col = lerp_rgba(core_c, deep_c, clamp_f32(-lit_side * 0.65, 0.0, 0.65))
-                        }
-                        // Translucent glossy liquid blending (fuses overlapping fluid streams smoothly!)
-                        let blend_a: f32 = cov * (if is_foam { 0.75 } else { 0.86 })
-                        fb_raw[pidx] = lerp_rgba(fb_raw[pidx], col, blend_a)
-                        if cov > 0.85 {
-                            zbuf[pidx] = min_f32(zbuf[pidx], cz)
+                            let ndl: f32 = clamp_f32(0.45 + 0.55 * (nx * -0.4 + ny * 0.65 + nz * 0.65), 0.35, 1.25)
+                            u[pidx] = scale_rgba(base_col, ndl)
                         }
                     }
                 }
@@ -1398,117 +1121,11 @@ pub fn splat_fluid_ribbon(
     }
 }
 
-/// Tumbling elongated 3D-shaded chunk/shard for tactile bones, glass, wood & rubble debris!
-pub fn splat_chunk_3d(
-    mut fb_raw: [u32],
-    mut zbuf: [f32],
-    sx: i32,
-    sy: i32,
-    cz: f32,
-    rad: i32,
-    angle: f32,
-    base_col: u32,
-) {
-    let w_i: i32 = FB_W.to_i32()
-    let h_i: i32 = FB_H.to_i32()
-    let r: i32 = if rad < 1 { 1 } else if rad > 6 { 6 } else { rad }
-    let ca: f32 = cos_f32(angle)
-    let sa: f32 = sin_f32(angle)
-    let hw: f32 = r.to_f32() * 1.15
-    let hh: f32 = max_f32(1.0, r.to_f32() * 0.48)
-    let bound: i32 = (hw + 1.0).to_i32()
-    let dy: i32 = -bound
-    while dy <= bound {
-        let py: i32 = sy + dy
-        if py >= 0 && py < h_i {
-            let row: u64 = py.to_u64() * FB_W
-            let dy_f: f32 = dy.to_f32()
-            let dx: i32 = -bound
-            while dx <= bound {
-                let px: i32 = sx + dx
-                if px >= 0 && px < w_i {
-                    let dx_f: f32 = dx.to_f32()
-                    let lx: f32 = dx_f * ca - dy_f * sa
-                    let ly: f32 = dx_f * sa + dy_f * ca
-                    if abs_f32(lx) <= hw && abs_f32(ly) <= hh {
-                        let pidx: u64 = row + px.to_u64()
-                        if cz < zbuf[pidx] {
-                            zbuf[pidx] = cz
-                            let shade: f32 = if ly < 0.0 { 1.14 } else { 0.80 }
-                            fb_raw[pidx] = scale_rgba(base_col, shade)
-                        }
-                    }
-                }
-                dx += 1
-            }
-        }
-        dy += 1
-    }
-}
-
-/// Glossy 3D-shaded liquid blood / foam / intestine sphere inspired directly by reference.mp4!
-pub fn splat_sphere_glossy(
-    mut fb_raw: [u32],
-    mut zbuf: [f32],
-    sx: i32,
-    sy: i32,
-    cz: f32,
-    rad: i32,
-    base_col: u32,
-    is_foam: bool,
-) {
-    let w_i: i32 = FB_W.to_i32()
-    let h_i: i32 = FB_H.to_i32()
-    let r: i32 = if rad < 1 { 1 } else if rad > 8 { 8 } else { rad }
-    let r2: f32 = (r * r).to_f32()
-    let dy: i32 = -r
-    while dy <= r {
-        let py: i32 = sy + dy
-        if py >= 0 && py < h_i {
-            let row: u64 = py.to_u64() * FB_W
-            let dy_f: f32 = dy.to_f32()
-            let dx: i32 = -r
-            while dx <= r {
-                let px: i32 = sx + dx
-                if px >= 0 && px < w_i {
-                    let dx_f: f32 = dx.to_f32()
-                    let d2: f32 = dx_f * dx_f + dy_f * dy_f
-                    if d2 <= r2 {
-                        let pidx: u64 = row + px.to_u64()
-                        if cz < zbuf[pidx] {
-                            zbuf[pidx] = cz
-                            if r <= 1 {
-                                fb_raw[pidx] = base_col
-                            } else {
-                                let nx: f32 = dx_f / r.to_f32()
-                                let ny: f32 = -dy_f / r.to_f32()
-                                let nz: f32 = sqrt_f32(max_f32(0.0, 1.0 - (d2 / r2)))
-                                let ndl: f32 = clamp_f32(0.45 + 0.55 * (nx * -0.4 + ny * 0.65 + nz * 0.65), 0.35, 1.25)
-                                // Sharp wet specular glint on top-left hemisphere!
-                                let sx_v: f32 = nx + 0.36
-                                let sy_v: f32 = ny - 0.42
-                                let spec: bool = !is_foam && (sx_v * sx_v + sy_v * sy_v) < 0.14 && nz > 0.65
-                                if spec {
-                                    fb_raw[pidx] = pack_rgba(255, 228, 232)
-                                } else {
-                                    fb_raw[pidx] = scale_rgba(base_col, ndl)
-                                }
-                            }
-                        }
-                    }
-                }
-                dx += 1
-            }
-        }
-        dy += 1
-    }
-}
-
-/// Render a detached 3D tumbling part (severed limb, head, torso, car tire/door/chassis, building roof/wall slab, foliage, stone)!
+/// Render a detached 3D tumbling part!
+@overflow(wrap)
 pub fn draw_chunk_3d(
-    mut fb_raw: [u32],
-    mut zbuf: [f32],
-    mut state: [f32],
+    mut u: [u32],
+    mut f: [f32],
     kind: u32,
     ox: f32,
     oy: f32,
@@ -1520,72 +1137,67 @@ pub fn draw_chunk_3d(
     sz: f32,
     col1: u32,
     col2: u32,
-    fog_col: u32,
-    cam_x: f32,
-    cam_y: f32,
-    cam_z: f32,
-    cam_dist: f32,
-    hole_x: f32,
-    hole_z: f32,
-    hole_r: f32,
-    spag: f32,
 ) {
-    let cs: f32 = cos_f32(rot)
-    let sn: f32 = sin_f32(rot)
-    let cp: f32 = cos_f32(pitch)
-    let sp: f32 = sin_f32(pitch)
-    let dx: f32 = cs * cp * sx
-    let dy: f32 = sp * sx
-    let dz: f32 = sn * cp * sx
+    let cs: f32 = cos_f32(rot); let sn: f32 = sin_f32(rot)
+    let cp: f32 = cos_f32(pitch); let sp: f32 = sin_f32(pitch)
+    let dx: f32 = cs * cp * sx; let dy: f32 = sp * sx; let dz: f32 = sn * cp * sx
     let wound_c: u32 = pack_rgba(198, 12, 24)
     let bone_c: u32 = pack_rgba(246, 238, 222)
 
     if kind == CHK_LIMB {
-        draw_limb_4(mut fb_raw, mut zbuf, mut state, ox - dx, max_f32(0.06, oy - dy), oz - dz, ox + dx, max_f32(0.06, oy + dy), oz + dz, sy, sz, col1, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
-        draw_lowpoly_sphere_3d(mut fb_raw, mut zbuf, mut state, ox - dx, max_f32(0.08, oy - dy), oz - dz, sy * 1.15, sy * 1.15, sy * 1.15, wound_c, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
-        draw_lowpoly_sphere_3d(mut fb_raw, mut zbuf, mut state, ox + dx, max_f32(0.06, oy + dy), oz + dz, sz * 1.1, sz * 1.1, sz * 1.1, col2, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
+        draw_tube_4(mut u, mut f, ox - dx, max_f32(0.06, oy - dy), oz - dz, ox + dx, max_f32(0.06, oy + dy), oz + dz, sy, sz, col1)
+        sp_u(mut u, mut f, ox - dx, max_f32(0.08, oy - dy), oz - dz, sy * 1.15, wound_c)
+        sp_u(mut u, mut f, ox + dx, max_f32(0.06, oy + dy), oz + dz, sz * 1.1, col2)
     } else if kind == CHK_HEAD {
-        draw_lowpoly_sphere_3d(mut fb_raw, mut zbuf, mut state, ox, max_f32(0.14, oy), oz, sx, sy, sz, col1, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
-        draw_lowpoly_sphere_3d(mut fb_raw, mut zbuf, mut state, ox + dx * 0.65, max_f32(0.14, oy + dy * 0.65), oz + dz * 0.65, sx * 0.92, sy * 0.65, sz * 0.92, col2, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
-        draw_lowpoly_sphere_3d(mut fb_raw, mut zbuf, mut state, ox - dx * 0.72, max_f32(0.10, oy - dy * 0.72), oz - dz * 0.72, sx * 0.62, sy * 0.55, sz * 0.62, wound_c, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
-    } else if kind == CHK_TORSO {
-        draw_box_3d(mut fb_raw, mut zbuf, mut state, ox, max_f32(0.16, oy), oz, sx, sy, sz, cs, sn, wound_c, col1, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag, 1, false)
-        draw_limb_4(mut fb_raw, mut zbuf, mut state, ox, max_f32(0.12, oy), oz, ox + dx * 1.1, max_f32(0.12, oy + dy * 1.1), oz + dz * 1.1, sy * 0.35, sy * 0.25, bone_c, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
-    } else if kind == CHK_WHEEL {
-        draw_lowpoly_sphere_3d(mut fb_raw, mut zbuf, mut state, ox, max_f32(sx, oy), oz, sx, sx, sx * 0.55, col1, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
-        draw_lowpoly_sphere_3d(mut fb_raw, mut zbuf, mut state, ox, max_f32(sx, oy), oz, sx * 0.48, sx * 0.48, sx * 0.62, col2, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
-    } else if kind == CHK_ROOF {
-        draw_pitched_roof_3d(mut fb_raw, mut zbuf, mut state, ox, max_f32(0.12, oy), oz, sx, sy, sz, col1, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
-    } else if kind == CHK_FOLIAGE {
-        // Snapped uprooted tree crown WITH attached brown wooden trunk stub (never reads as a floating pink cotton-candy ball!)
-        draw_limb_4(mut fb_raw, mut zbuf, mut state, ox - dx * 1.45, max_f32(0.08, oy - dy * 1.25 - sy * 0.35), oz - dz * 1.45, ox, max_f32(sy * 0.55, oy), oz, max_f32(0.16, sx * 0.28), max_f32(0.12, sx * 0.22), pack_rgba(124, 84, 52), fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
-        draw_lowpoly_sphere_3d(mut fb_raw, mut zbuf, mut state, ox, max_f32(sy * 0.6, oy), oz, sx, sy, sz, col1, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag)
-    } else if kind == CHK_GLASS {
-        // Framed low-poly window sash (cream frame + inset sky-cyan glass pane, NEVER a flat sticky-note square!)
-        let fr_c: u32 = pack_rgba(246, 240, 228)
-        draw_box_3d(mut fb_raw, mut zbuf, mut state, ox, max_f32(0.12, oy), oz, sx, max_f32(0.10, sy), sz, cs, sn, fr_c, scale_rgba(fr_c, 0.88), fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag, 1, false)
-        draw_box_3d(mut fb_raw, mut zbuf, mut state, ox, max_f32(0.14, oy + 0.03), oz, sx * 0.78, max_f32(0.11, sy + 0.02), sz * 0.78, cs, sn, col1, col1, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag, 1, true)
-    } else if kind == CHK_CAR_PART {
-        // Bright painted car/umbrella/bench panel showing vibrant painted top `col1` + sleek metallic/trim border!
-        let h_y: f32 = max_f32(0.08, sy * (0.65 + 0.35 * abs_f32(cp)))
-        let h_z: f32 = max_f32(0.10, sz * (0.65 + 0.35 * abs_f32(sp)) + sy * 0.35 * abs_f32(sp))
-        draw_box_3d(mut fb_raw, mut zbuf, mut state, ox, max_f32(h_y, oy), oz, sx, h_y, h_z, cs, sn, col1, scale_rgba(col1, 0.82), fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag, 1, false)
-        if sx > 0.65 && h_z > 0.35 {
-            draw_box_3d(mut fb_raw, mut zbuf, mut state, ox, max_f32(h_y, oy) + h_y * 0.55, oz, sx * 0.76, h_y * 0.45, h_z * 0.24, cs, sn, col2, col2, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag, 1, false)
+        let hi_c: u32 = 0
+        while hi_c < 3 {
+            let of_k: f32 = if hi_c == 0 { 0.0 } else if hi_c == 1 { 0.65 } else { -0.72 }
+            let sc_xz: f32 = if hi_c == 0 { 1.0 } else if hi_c == 1 { 0.92 } else { 0.62 }
+            let sc_y: f32 = if hi_c == 0 { 1.0 } else if hi_c == 1 { 0.65 } else { 0.55 }
+            draw_lowpoly_sphere_3d(mut u, mut f, ox + dx * of_k, max_f32(if hi_c == 2 { 0.10 } else { 0.14 }, oy + dy * of_k), oz + dz * of_k, sx * sc_xz, sy * sc_y, sz * sc_xz, if hi_c == 0 { col1 } else if hi_c == 1 { col2 } else { wound_c })
+            hi_c += 1
         }
-    } else if kind == CHK_WALL {
-        // Architectural sheared floor slab with crisp glowing cyan/gold window-band detailing (never plain blank cubes!)
-        let h_y: f32 = max_f32(0.18, sy * (0.68 + 0.32 * abs_f32(cp)))
-        let h_z: f32 = max_f32(0.18, sz * (0.68 + 0.32 * abs_f32(sp)) + sy * 0.32 * abs_f32(sp))
-        let top_c: u32 = scale_rgba(col1, 1.04)
-        draw_box_3d(mut fb_raw, mut zbuf, mut state, ox, max_f32(h_y, oy), oz, sx, h_y, h_z, cs, sn, top_c, col1, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag, 1, false)
-        if sx >= 0.95 {
-            draw_box_3d(mut fb_raw, mut zbuf, mut state, ox, max_f32(h_y, oy), oz, sx * 1.03, max_f32(0.14, h_y * 0.36), h_z * 1.03, cs, sn, col2, col2, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag, 1, true)
+    } else if kind == CHK_TORSO {
+        draw_box_3d(mut u, mut f, ox, max_f32(0.16, oy), oz, sx, sy, sz, cs, sn, wound_c, col1, 1, false)
+        draw_tube_4(mut u, mut f, ox, max_f32(0.12, oy), oz, ox + dx * 1.1, max_f32(0.12, oy + dy * 1.1), oz + dz * 1.1, sy * 0.35, sy * 0.25, bone_c)
+    } else if kind == CHK_WHEEL {
+        let wy_c: f32 = max_f32(sx, oy)
+        let wi_c: u32 = 0
+        while wi_c < 2 {
+            let rs_w: f32 = if wi_c == 0 { sx } else { sx * 0.48 }
+            draw_lowpoly_sphere_3d(mut u, mut f, ox, wy_c, oz, rs_w, rs_w, sx * (if wi_c == 0 { 0.55 } else { 0.62 }), if wi_c == 0 { col1 } else { col2 })
+            wi_c += 1
+        }
+    } else if kind == CHK_ROOF {
+        draw_pitched_roof_3d(mut u, mut f, ox, max_f32(0.12, oy), oz, sx, sy, sz, col1)
+    } else if kind == CHK_FOLIAGE {
+        draw_tube_4(mut u, mut f, ox - dx * 1.45, max_f32(0.08, oy - dy * 1.25 - sy * 0.35), oz - dz * 1.45, ox, max_f32(sy * 0.55, oy), oz, max_f32(0.16, sx * 0.28), max_f32(0.12, sx * 0.22), pack_rgba(124, 84, 52))
+        draw_lowpoly_sphere_3d(mut u, mut f, ox, max_f32(sy * 0.6, oy), oz, sx, sy, sz, col1)
+    } else if kind == CHK_GLASS {
+        let fr_c: u32 = pack_rgba(246, 240, 228)
+        let gi_c: u32 = 0
+        while gi_c < 2 {
+            let is_g: bool = gi_c == 1
+            let sc_g: f32 = if is_g { 0.78 } else { 1.0 }
+            draw_box_3d(mut u, mut f, ox, max_f32(if is_g { 0.14 } else { 0.12 }, oy + (if is_g { 0.03 } else { 0.0 })), oz, sx * sc_g, max_f32(if is_g { 0.11 } else { 0.10 }, sy + (if is_g { 0.02 } else { 0.0 })), sz * sc_g, cs, sn, if is_g { col1 } else { fr_c }, if is_g { col1 } else { scale_rgba(fr_c, 0.88) }, 1, is_g)
+            gi_c += 1
         }
     } else {
-        // CHK_STONE: chunky faceted stone block
-        let h_y: f32 = max_f32(0.12, sy * (0.65 + 0.35 * abs_f32(cp)))
-        let h_z: f32 = max_f32(0.12, sz * (0.65 + 0.35 * abs_f32(sp)) + sy * 0.35 * abs_f32(sp))
-        draw_box_3d(mut fb_raw, mut zbuf, mut state, ox, max_f32(h_y, oy), oz, sx, h_y, h_z, cs, sn, col1, col2, fog_col, cam_x, cam_y, cam_z, cam_dist, hole_x, hole_z, hole_r, spag, 1, false)
+        let is_wall: bool = kind == CHK_WALL
+        let is_car: bool = kind == CHK_CAR_PART
+        let k_a: f32 = if is_wall { 0.68 } else { 0.65 }; let k_b: f32 = 1.0 - k_a
+        let min_y: f32 = if is_wall { 0.18 } else if is_car { 0.08 } else { 0.12 }
+        let min_z: f32 = if is_wall { 0.18 } else if is_car { 0.10 } else { 0.12 }
+        let h_y: f32 = max_f32(min_y, sy * (k_a + k_b * abs_f32(cp)))
+        let h_z: f32 = max_f32(min_z, sz * (k_a + k_b * abs_f32(sp)) + sy * k_b * abs_f32(sp))
+        let cy_c: f32 = max_f32(h_y, oy)
+        let ct_b: u32 = if is_wall { scale_rgba(col1, 1.04) } else { col1 }
+        let cs_b: u32 = if is_wall { col1 } else if is_car { scale_rgba(col1, 0.82) } else { col2 }
+        draw_box_3d(mut u, mut f, ox, cy_c, oz, sx, h_y, h_z, cs, sn, ct_b, cs_b, 1, false)
+        if is_wall && sx >= 0.95 {
+            draw_box_3d(mut u, mut f, ox, cy_c, oz, sx * 1.03, max_f32(0.14, h_y * 0.36), h_z * 1.03, cs, sn, col2, col2, 1, true)
+        } else if is_car && sx > 0.65 && h_z > 0.35 {
+            draw_box_3d(mut u, mut f, ox, cy_c + h_y * 0.55, oz, sx * 0.76, h_y * 0.45, h_z * 0.24, cs, sn, col2, col2, 1, false)
+        }
     }
 }
