@@ -11,10 +11,28 @@ const HEX_S: [f32; 7] = [0.0, 0.8660254, 0.8660254, 0.0, -0.8660254, -0.8660254,
 const OCT_C: [f32; 9] = [1.0, 0.70710678, 0.0, -0.70710678, -1.0, -0.70710678, 0.0, 0.70710678, 1.0]
 const OCT_S: [f32; 9] = [0.0, 0.70710678, 1.0, 0.70710678, 0.0, -0.70710678, -1.0, -0.70710678, 0.0]
 
-/// Smooth curved 3D vertex spaghettification toward the black hole (reads hole & spag from `state`)!
+// A rotating body can expose faces normally culled from the upright model.
 @overflow(wrap)
-pub fn warp_spaghetti_st(f: [f32], wx: f32, wy: f32, wz: f32) -> (f32, f32, f32) {
+priv fn mesh_warp(f: [f32]) -> f32 {
+    max_f32(f[ST_RC_SPAG], f[ST_RC_FALL_SIN])
+}
+
+/// Rotate released bodies about the hips before applying any renewed pull.
+@overflow(wrap)
+pub fn warp_spaghetti_st(f: [f32], x: f32, y: f32, z: f32) -> (f32, f32, f32) {
+    let wx: f32 = x; let wy: f32 = y; let wz: f32 = z
     if f.len() < 256 { return (wx, wy, wz) }
+    let fall_s: f32 = f[ST_RC_FALL_SIN]
+    if fall_s > 0.0 {
+        let fall_c: f32 = f[ST_RC_FALL_COS]
+        let fx: f32 = f[ST_RC_FALL_DX]; let fz: f32 = f[ST_RC_FALL_DZ]
+        let along: f32 = (wx - f[ST_RC_FALL_X]) * fx + (wz - f[ST_RC_FALL_Z]) * fz
+        let h: f32 = wy - f[ST_RC_FALL_Y]
+        let shift: f32 = along * (fall_c - 1.0) + (h - f[ST_RC_FALL_PIVOT]) * fall_s
+        wx += shift * fx
+        wz += shift * fz
+        wy = f[ST_RC_FALL_Y] + max_f32(0.0, h * fall_c + (0.20 - along) * fall_s)
+    }
     let spag: f32 = f[ST_RC_SPAG]
     if spag <= 0.001 {
         return (wx, wy, wz)
@@ -259,7 +277,7 @@ pub fn draw_quad_3d(
 
 @overflow(wrap)
 pub fn draw_quad_spag(mut u: [u32], mut f: [f32], x0: f32, y0: f32, z0: f32, x1: f32, y1: f32, z1: f32, x2: f32, y2: f32, z2: f32, x3: f32, y3: f32, z3: f32, col: u32, is_emissive: bool) {
-    if f.len() >= 256 && f[ST_RC_SPAG] > 0.02 {
+    if f.len() >= 256 && mesh_warp(f) > 0.02 {
         let (p0x, p0y, p0z) = warp_spaghetti_st(f, x0, y0, z0)
         let (p1x, p1y, p1z) = warp_spaghetti_st(f, x1, y1, z1)
         let (p2x, p2y, p2z) = warp_spaghetti_st(f, x2, y2, z2)
@@ -291,7 +309,7 @@ pub fn draw_box_3d(
     is_emissive: bool,
 ) {
     if f.len() < 256 { return }
-    let spag: f32 = f[ST_RC_SPAG]
+    let spag: f32 = mesh_warp(f)
     let skip_top: bool = segs == 0
     let n_seg: u32 = if spag > 0.02 && segs > 1 { segs } else { 1 }
     let dx0: f32 = -hx * cs; let dz0: f32 = -hx * sn
@@ -476,7 +494,7 @@ pub fn draw_frustum_6(
     let (tbx, tby, tbz) = warp_spaghetti_st(f, x0, y0, z0)
     let (ttx, tty, ttz) = warp_spaghetti_st(f, x1, y1, z1)
     let bot_c: u32 = scale_rgba(col, 0.84)
-    let spag: f32 = f[ST_RC_SPAG]
+    let spag: f32 = mesh_warp(f)
     let vdx: f32 = f[ST_RC_CX] - (x0 + x1) * 0.5
     let vdz: f32 = f[ST_RC_CZ] - (z0 + z1) * 0.5
     let draw_bot_cap: bool = cap_bot && (spag > 0.02 || f[ST_RC_CY] < y0)
@@ -544,7 +562,7 @@ pub fn draw_tube_4(mut u: [u32], mut f: [f32], x0: f32, y0: f32, z0: f32, x1: f3
 @overflow(wrap)
 priv fn draw_sphere_6(mut u: [u32], mut f: [f32], cx: f32, cy: f32, cz: f32, rx: f32, ry: f32, rz: f32, col: u32, is_dome: bool) {
     if f.len() < 256 { return }
-    let spag: f32 = f[ST_RC_SPAG]
+    let spag: f32 = mesh_warp(f)
     let (topx, topy, topz) = warp_spaghetti_st(f, cx, cy + ry, cz)
     let draw_bot: bool = is_dome || spag > 0.02 || f[ST_RC_CY] < cy + ry * 0.2
     let botx: f32 = 0.0; let boty: f32 = 0.0; let botz: f32 = 0.0
@@ -697,6 +715,7 @@ pub fn draw_human_3d(
     if f.len() < 256 { return }
     let is_flee: bool = st == ES_FLEEING
     let is_pull: bool = st == ES_PULLING
+    let limp: bool = st == ES_TORN
     let pull_dx: f32 = f[ST_HX] - ox; let pull_dz: f32 = f[ST_HZ] - oz
     let stride: f32 = sin_f32(ph) * (if is_flee { 0.30 } else if is_pull { 0.28 } else { 0.16 })
     let lean_var: f32 = ((seed & 7).to_f32() / 7.0) * 0.10 - 0.04
@@ -713,9 +732,10 @@ pub fn draw_human_3d(
     while leg_s <= 1.0 {
         let lr: f32 = 0.11 * leg_s
         if leg_s > 0.0 || tear < SECOND_TEAR {
-            let st_l: f32 = -stride * leg_s
-            char_tube(mut u, mut f, ox, oy, oz, cs, sn, 0.0, 0.62, lr, st_l, 0.08, lr, 0.10, 0.075, pants_col)
-            draw_lowpoly_sphere_3d(mut u, mut f, ox + cs * (st_l + 0.05) - sn * lr, oy + 0.06, oz + sn * (st_l + 0.05) + cs * lr, 0.09, 0.06, 0.11, shoe_col)
+            let st_l: f32 = if limp { -0.10 + f[ST_RC_FLEX] * 0.45 } else { -stride * leg_s }
+            let foot_r: f32 = if limp { lr * 2.1 } else { lr }
+            char_tube(mut u, mut f, ox, oy, oz, cs, sn, 0.0, 0.62, lr, st_l, 0.08, foot_r, 0.10, 0.075, pants_col)
+            draw_lowpoly_sphere_3d(mut u, mut f, ox + cs * (st_l + 0.05) - sn * foot_r, oy + 0.06, oz + sn * (st_l + 0.05) + cs * foot_r, 0.09, 0.06, 0.11, shoe_col)
         } else {
             char_sp(mut u, mut f, ox, oy, oz, cs, sn, 0.0, 0.54, lr, 0.11, 0.10, wound_c)
         }
@@ -741,7 +761,11 @@ pub fn draw_human_3d(
             let af1: f32 = stride * 0.85 * arm_s
             let ar1: f32 = 0.36 * arm_s
             let ay1: f32 = 0.72
-            if is_flee || is_pull {
+            if limp {
+                af1 = -0.12 + f[ST_RC_FLEX] * 0.65
+                ar1 = 0.66
+                ay1 = 0.94 + f[ST_RC_FLEX] * 0.60
+            } else if is_flee || is_pull {
                 af1 = -wave * arm_s; ar1 = 0.46 * arm_s
                 let sh_s: u32 = if arm_s < 0.0 { seed & 3 } else { (seed >> 2) & 3 }
                 let wv_a: f32 = if arm_s < 0.0 { abs_f32(wave) * 0.55 } else { abs_f32(cos_f32(ph * 1.9 + ph_off)) * 0.45 }

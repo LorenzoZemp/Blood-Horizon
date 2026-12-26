@@ -1514,7 +1514,9 @@ pub fn render_frame(mut f: [f32], mut u: [u32]) {
                         let col: u32 = std.f32.to_bits(f[cb + CF_COLOR])
                         let tear: f32 = if st == ES_PULLING || st == ES_TORN { f[cb + CF_SWALLOW_T] } else { 0.0 }
                         let vx_f: f32 = f[cb + CF_VX]; let vz_f: f32 = f[cb + CF_VZ]
-                        let bob: f32 = if st == ES_TORN { 0.0 } else { abs_f32(sin_f32(ph)) * (if st == ES_FLEEING { 0.18 } else { 0.06 }) }
+                        let fall: f32 = f[cb + CF_FALL]
+                        let pose: u32 = if fall > 0.0 { ES_TORN } else { st }
+                        let bob: f32 = if pose == ES_TORN { 0.0 } else { abs_f32(sin_f32(ph)) * (if st == ES_FLEEING { 0.18 } else { 0.06 }) }
                         let (cx_s, cy_s, cz_s) = to_cam_space(ox, oy + bob, oz, cam_x, cam_y, cam_z)
                         if cz_s > 0.8 && abs_f32(cx_s) < cz_s * 0.78 + 2.5 && abs_f32(cy_s) < cz_s * 0.46 + 2.5 {
                             if f.len() < F_MEM_LEN { break }
@@ -1532,19 +1534,30 @@ pub fn render_frame(mut f: [f32], mut u: [u32]) {
                             }
                             let seed: u32 = hash_u32(ci.to_u32() * 97 + 13)
                             let cy_b: f32 = oy + bob
+                            if pose == ES_TORN {
+                                // People fall backwards. Four-legged animals and birds roll onto their side.
+                                let ped: bool = kind == CK_PED
+                                f[ST_RC_FALL_X] = ox; f[ST_RC_FALL_Y] = oy; f[ST_RC_FALL_Z] = oz
+                                f[ST_RC_FALL_DX] = if ped { -cs_f } else { -sn_f }
+                                f[ST_RC_FALL_DZ] = if ped { -sn_f } else { cs_f }
+                                f[ST_RC_FALL_PIVOT] = if ped { 0.72 } else { 0.38 }
+                                f[ST_RC_FALL_SIN] = sin_f32(fall)
+                                f[ST_RC_FALL_COS] = cos_f32(fall)
+                                f[ST_RC_FLEX] = f[cb + CF_FLEX]
+                            }
                             if kind == CK_PED && cz_s < 86.0 {
                                 if cz_s < 52.0 || (cz_s < 66.0 && tear >= FIRST_TEAR) {
-                                    draw_human_3d(mut u, mut f, ox, cy_b, oz, cs_f, sn_f, ph, st, tear, col, seed)
+                                    draw_human_3d(mut u, mut f, ox, cy_b, oz, cs_f, sn_f, ph, pose, tear, col, seed)
                                 } else {
                                     draw_human_mid_3d(mut u, mut f, ox, cy_b, oz, cs_f, sn_f, tear, col, seed)
                                 }
                             } else if cz_s < 66.0 {
                                 if kind == CK_GOOSE {
-                                    draw_goose_3d(mut u, mut f, ox, cy_b, oz, cs_f, sn_f, ph, st, tear, seed)
+                                    draw_goose_3d(mut u, mut f, ox, cy_b, oz, cs_f, sn_f, ph, pose, tear, seed)
                                 } else if kind == CK_PIGEON {
-                                    draw_pigeon_3d(mut u, mut f, ox, cy_b, oz, cs_f, sn_f, ph, st, tear)
+                                    draw_pigeon_3d(mut u, mut f, ox, cy_b, oz, cs_f, sn_f, ph, pose, tear)
                                 } else {
-                                    draw_dog_3d(mut u, mut f, ox, cy_b, oz, cs_f, sn_f, ph, st, tear, col)
+                                    draw_dog_3d(mut u, mut f, ox, cy_b, oz, cs_f, sn_f, ph, pose, tear, col)
                                 }
                             } else if cam_dist < 78.0 {
                                 let iz: f32 = CAM_FOCAL / cz_s
@@ -1553,6 +1566,7 @@ pub fn render_frame(mut f: [f32], mut u: [u32]) {
                                 let rad: i32 = clamp_f32((if kind == CK_PED { 0.42 } else { 0.30 }) * iz, 2.0, 4.0).to_i32()
                                 splat_sphere_glossy(mut u, mut f, sx, sy, 1.0 / cz_s, rad, col)
                             }
+                            if f.len() >= 256 { f[ST_RC_FALL_SIN] = 0.0 }
                         }
                     }
                 }

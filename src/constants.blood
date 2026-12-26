@@ -1,7 +1,7 @@
 namespace blood_horizon
 
 // Unified 2-Arena Memory Layout (eliminates 240+ FFI aliasing checks & hundreds of bounds checks!)
-// Float arena `f` (total F_MEM_LEN = 6,667,072 f32):
+// Float arena `f` (total F_MEM_LEN = 6,683,456 f32):
 pub const OFF_STATE: u64 = 0
 pub const OFF_AUDIO: u64 = 256
 pub const OFF_PCM: u64 = 1280
@@ -12,14 +12,14 @@ pub const OFF_BLDG: u64 = 27840
 pub const OFF_PROP: u64 = 44224
 pub const OFF_BLOOD: u64 = 62656
 pub const OFF_CROWD: u64 = 99520
-pub const OFF_ZBUF: u64 = 148672
-pub const OFF_PX: u64 = 667072
-pub const OFF_PY: u64 = 1667072
-pub const OFF_PZ: u64 = 2667072
-pub const OFF_VX: u64 = 3667072
-pub const OFF_VY: u64 = 4667072
-pub const OFF_VZ: u64 = 5667072
-pub const F_MEM_LEN: u64 = 6667072
+pub const OFF_ZBUF: u64 = 165056
+pub const OFF_PX: u64 = 683456
+pub const OFF_PY: u64 = 1683456
+pub const OFF_PZ: u64 = 2683456
+pub const OFF_VX: u64 = 3683456
+pub const OFF_VY: u64 = 4683456
+pub const OFF_VZ: u64 = 5683456
+pub const F_MEM_LEN: u64 = 6683456
 
 // U32 arena `u` (total U_MEM_LEN = 3,037,312 u32):
 pub const OFF_FB_RAW: u64 = 0
@@ -65,7 +65,7 @@ pub const LANE_OFFSET: f32 = 2.8
 
 // Entity buffer capacities
 pub const MAX_CROWD: u64 = 4096
-pub const CROWD_STRIDE: u64 = 12
+pub const CROWD_STRIDE: u64 = 16
 pub const CF_X: u64 = 0
 pub const CF_Y: u64 = 1
 pub const CF_Z: u64 = 2
@@ -78,6 +78,10 @@ pub const CF_PHASE: u64 = 8
 pub const CF_COLOR: u64 = 9
 pub const CF_HOME: u64 = 10
 pub const CF_SWALLOW_T: u64 = 11
+pub const CF_FALL: u64 = 12     // Body angle from upright, in radians
+pub const CF_FALL_V: u64 = 13
+pub const CF_FLEX: u64 = 14     // Trailing limb motion relative to the torso
+pub const CF_FLEX_V: u64 = 15
 
 pub const CK_PED: u32 = 0
 pub const CK_PIGEON: u32 = 1
@@ -309,7 +313,7 @@ pub const ST_KILL_BURST_T: u64 = 143
 pub const ST_IMPACT_FLASH_VAL: u64 = 144
 pub const ST_MULT_POP_V: u64 = 145
 
-// Shared per-frame render context & dirty bounds (indices 160..175)
+// Shared per-frame render context & dirty bounds (indices 160..177)
 pub const ST_RC_CX: u64 = 160
 pub const ST_RC_CY: u64 = 161
 pub const ST_RC_CZ: u64 = 162
@@ -319,6 +323,15 @@ pub const ST_BLD_MIN_X: u64 = 165
 pub const ST_BLD_MAX_X: u64 = 166
 pub const ST_BLD_MIN_Z: u64 = 167
 pub const ST_BLD_MAX_Z: u64 = 168
+pub const ST_RC_FALL_SIN: u64 = 169
+pub const ST_RC_FALL_COS: u64 = 170
+pub const ST_RC_FALL_X: u64 = 171
+pub const ST_RC_FALL_Y: u64 = 172
+pub const ST_RC_FALL_Z: u64 = 173
+pub const ST_RC_FALL_DX: u64 = 174
+pub const ST_RC_FALL_DZ: u64 = 175
+pub const ST_RC_FALL_PIVOT: u64 = 176
+pub const ST_RC_FLEX: u64 = 177
 
 // Audio event ring inside state[64..128]
 pub const ST_EV_WRITE: u64 = 50
@@ -372,10 +385,11 @@ pub const AU_VOICE_BASE: u64 = 64
 pub const AU_VOICE_COUNT: u64 = 16
 pub const AU_VOICE_STRIDE: u64 = 8
 
-// Tier thresholds (hole radius in meters) — ~5-7 min run across 15x15 island
-pub const R_START: f32 = 0.85
+// Demo thresholds in metres. Benches are edible from the start.
+pub const R_START: f32 = 1.1
 pub const R_TIER2: f32 = 3.0
 pub const R_TIER3: f32 = 9.0
 pub const R_TIER4: f32 = 28.0
 pub const R_TIER5: f32 = 75.0
-pub const R_CORE_UNLOCK: f32 = 175.0
+pub const R_CORE_UNLOCK: f32 = 125.0
+pub const TIER_R: [f32; 6] = [R_START, R_TIER2, R_TIER3, R_TIER4, R_TIER5, R_CORE_UNLOCK]

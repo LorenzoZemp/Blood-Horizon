@@ -393,8 +393,6 @@ priv fn draw_paper_card_ex(
     }
 }
 
-const TIER_R: [f32; 5] = [R_START, R_TIER2, R_TIER3, R_TIER4, R_TIER5]
-
 @overflow(wrap)
 priv fn draw_spew_card(mut fb: [u32], x: i32, accent: u32, l1: str, v1: u32, l2: str, paper: u32, muted: u32, ink: u32) {
     draw_paper_card(mut fb, x, 22, 214, 112, 16, paper, accent, 0.95)
@@ -473,7 +471,7 @@ pub fn draw_hud(mut fb: [u32], state: [f32]) {
     let score_u: u32 = state[ST_SCORE].to_u32()
     let m_int: u32 = radius.to_u32()
     let score_line_w: f32 = 52.6 + measure_vec_u32(mut fb, score_u, 10.0, 1.05, 1, true)
-    let size_line_w: f32 = if radius < 100.0 {
+    let size_line_w: f32 = if radius < R_CORE_UNLOCK {
         measure_vec_u32(mut fb, m_int, 21.0, 2.1, 1, false) + 41.76
     } else {
         101.37
@@ -481,7 +479,7 @@ pub fn draw_hud(mut fb: [u32], state: [f32]) {
     let tl_w: i32 = clamp_f32(max_f32(score_line_w, size_line_w) + 42.0, 118.0, 210.0).to_i32()
     let tier_prog: f32 = 1.0
     let ti_p: u64 = 0
-    while ti_p < 4 {
+    while ti_p < 5 {
         if radius < TIER_R[ti_p + 1] {
             tier_prog = clamp_f32((radius - TIER_R[ti_p]) / (TIER_R[ti_p + 1] - TIER_R[ti_p]), 0.14, 1.0)
             break
@@ -490,7 +488,7 @@ pub fn draw_hud(mut fb: [u32], state: [f32]) {
     }
     let apoc_border: u32 = if radius >= 20.0 { crimson } else { 0 }
     draw_paper_card_ex(mut fb, 20, 18, tl_w, 60, 14, paper, crimson, tier_prog, apoc_border, 0.95)
-    if radius < 100.0 {
+    if radius < R_CORE_UNLOCK {
         let m_dec: u32 = ((radius - m_int.to_f32()) * 10.0).to_u32()
         let cx: f32 = draw_num(mut fb, m_int, 40.0, 27.0, 21.0, 2.1, ink)
         let cx_d: f32 = draw_txt(mut fb, ".", cx - 3.0, 27.0, 21.0, 2.1, ink)
@@ -531,7 +529,10 @@ pub fn draw_hud(mut fb: [u32], state: [f32]) {
     let hot_gold: u32 = pack_rgba(255, 212, 118)
     let tag_text: str = ""
     let tag_tier: u32 = 0 // 0=none, 1=plain cream, 2=crimson-border cream, 3=obsidian+gold
-    if state[ST_BANNER_TIMER] > 0.0 {
+    if radius >= R_CORE_UNLOCK && phase == PHASE_PLAY {
+        tag_text = "RETURN TO CITY CENTER"
+        tag_tier = 3
+    } else if state[ST_BANNER_TIMER] > 0.0 {
         let bk: u32 = state[ST_BANNER_KIND].to_u32()
         tag_text = match bk {
             2 => "RUSH HOUR",

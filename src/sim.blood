@@ -49,21 +49,14 @@ priv fn trigger_destruction_slowmo(
     flash_str: f32,
 ) {
     if f.len() < 256 { return }
-    let active_total: f32 = f[ST_SLOWMO_HOLD] + f[ST_SLOWMO_BLEND]
-    let active: bool = active_total > 0.01 && f[ST_SLOWMO_ELAPSED] < active_total
-    if !active || min_rate <= f[ST_SLOWMO_MIN_RATE] + 0.04 {
-        f[ST_SLOWMO_ELAPSED] = 0.0
-        f[ST_SLOWMO_HOLD] = hold_s
-        f[ST_SLOWMO_BLEND] = blend_s
-        f[ST_SLOWMO_MIN_RATE] = clamp_f32(min_rate, 0.16, 0.75)
-    } else {
-        // Extend hold slightly when chained big destruction hits during slow-mo
-        f[ST_SLOWMO_HOLD] = min_f32(f[ST_SLOWMO_HOLD] + hold_s * 0.45, 0.52)
-    }
-    if flash_str > 0.01 {
-        f[ST_IMPACT_FLASH_AT] = f[ST_ELAPSED]
-        f[ST_IMPACT_FLASH_STR] = max_f32(f[ST_IMPACT_FLASH_STR], flash_str)
-    }
+    // Give control back between hits, even when a whole block collapses at once.
+    if f[ST_ELAPSED] - f[ST_IMPACT_FLASH_AT] < 1.5 { return }
+    f[ST_SLOWMO_ELAPSED] = 0.0
+    f[ST_SLOWMO_HOLD] = hold_s
+    f[ST_SLOWMO_BLEND] = blend_s
+    f[ST_SLOWMO_MIN_RATE] = min_rate
+    f[ST_IMPACT_FLASH_AT] = f[ST_ELAPSED]
+    f[ST_IMPACT_FLASH_STR] = flash_str
 }
 
 /// Evaluate current `time_scale` hold+blend ramp and impact flash.
@@ -349,7 +342,6 @@ priv fn spawn_debris(mut f: [f32], mut u: [u32], wx: f32, wy: f32, wz: f32, obj_
 }
 
 const MS_THR: [u8; 7] = [5, 10, 20, 35, 50, 75, 99]
-const TIER_THR: [f32; 4] = [R_TIER2, R_TIER3, R_TIER4, R_TIER5]
 const TEAR_AT: [f32; 3] = [FIRST_TEAR, SECOND_TEAR, HEAD_TEAR]
 // Crowd 3-stage tear table (12 bytes x 3): sx/sy/sz(*0.005), oy/vd/vt/vy/by/barch/bswirl(*0.05), bsegs, pts
 const TEAR_F: [i8; 36] = [
@@ -365,7 +357,7 @@ priv fn check_tier_up(mut f: [f32]) {
     let old_tier: u32 = f[ST_TIER].to_u32()
     let new_tier: u32 = 1
     let ti: u64 = 0
-    while ti < 4 { if r >= TIER_THR[ti] { new_tier = (ti + 2).to_u32() }; ti += 1 }
+    while ti < 4 { if r >= TIER_R[ti + 1] { new_tier = (ti + 2).to_u32() }; ti += 1 }
     if new_tier > old_tier {
         f[ST_TIER] = new_tier.to_f32()
         f[ST_BANNER_KIND] = new_tier.to_f32()
@@ -393,7 +385,11 @@ priv fn record_swallow(mut f: [f32], mut u: [u32], kind: u32, col: u32, orad: f3
     f[ST_SWALLOW_HEAD] = (li + 1).to_f32()
 
     let tr: f32 = f[ST_TARGET_RADIUS]
-    f[ST_TARGET_RADIUS] = min_f32(sqrt_f32(tr * tr + orad * orad * growth_k), 220.0)
+    // Aim for 16 m after a minute and the core after ~140 s. Adjust the area
+    // gained per swallow to smooth out differences in route density.
+    let expected_s: f32 = 60.0 * (sqrt_f32(sqrt_f32(tr)) - 1.0)
+    let pace: f32 = clamp_f32(1.0 + (f[ST_ELAPSED] - expected_s) * 0.06, 0.25, 4.0)
+    f[ST_TARGET_RADIUS] = min_f32(sqrt_f32(tr * tr + orad * orad * growth_k * pace), 220.0)
     f[ST_GULP_V] = f[ST_GULP_V] + 5.2 + min_f32(orad * 0.45, 4.5)
     f[ST_GULP] = clamp_f32(f[ST_GULP] + 0.22, 0.0, 1.35)
 
@@ -936,8 +932,8 @@ pub fn step_sim(
             let adx: f32 = abs_f32(dx)
             let adz: f32 = abs_f32(dz)
             let near_cam: bool = abs_f32(ox - cam_tx) < active_vis && abs_f32(oz - cam_tz) < active_vis
-            let far_zoom_skip: bool = cam_d_now > 115.0 && st != ES_PULLING && ((frame_u + ci.to_u32()) & 3) != 0
-            if (far_zoom_skip || (!near_cam && adx + adz > far_cut && ((frame_u + ci.to_u32()) & 3) != 0)) {
+            if st != ES_PULLING && st != ES_TORN && ((frame_u + ci.to_u32()) & 3) != 0
+                && (cam_d_now > 115.0 || (!near_cam && adx + adz > far_cut)) {
                 ci += 1
                 continue
             }
@@ -947,7 +943,19 @@ pub fn step_sim(
             let edible: bool = rad < hr * 0.94
 
             let crowd_pull_r: f32 = if hr > 6.0 { min_f32(hr * 2.15, hr + 12.5) } else { hr * 3.8 }
-            if edible && d < crowd_pull_r {
+            let pulling: bool = edible && d < crowd_pull_r
+            let released: bool = !pulling && f[b + CF_SWALLOW_T] >= FIRST_TEAR
+            // Once released, the body stays limp even if it gets caught again.
+            // The limbs lag the torso, then recoil as it hits the ground.
+            if released || f[b + CF_FALL] > 0.0 {
+                let (fall, spin) = spring_step(f[b + CF_FALL], f[b + CF_FALL_V], HALF_PI, 0.68, 0.44, sdt)
+                f[b + CF_FALL] = min_f32(fall, HALF_PI)
+                f[b + CF_FALL_V] = if fall > HALF_PI { -spin * 0.32 } else { spin }
+                let (flex, fv) = spring_step(f[b + CF_FLEX], f[b + CF_FLEX_V], spin * 0.06, 0.42, 0.60, sdt)
+                f[b + CF_FLEX] = flex
+                f[b + CF_FLEX_V] = fv
+            }
+            if pulling {
                 let old_t: f32 = f[b + CF_SWALLOW_T]
                 let tear_rate: f32 = 0.72 + clamp_f32((hr - rad) * 0.08, 0.0, 0.55)
                 let new_t: f32 = min_f32(old_t + sdt * tear_rate, 1.0)
@@ -973,6 +981,7 @@ pub fn step_sim(
                 f[b + CF_SWALLOW_T] = new_t
                 f[b + CF_STATE] = ES_PULLING.to_f32()
                 f[b + CF_PHASE] = ph_c
+                f[b + CF_VY] = clamp_f32((plunge_y - oy) / sdt, -5.0, 2.0)
                 f[b + CF_VX] = vx; f[b + CF_VZ] = vz
                 f[b + CF_X] = nx; f[b + CF_Z] = nz; f[b + CF_Y] = plunge_y
 
@@ -1004,8 +1013,7 @@ pub fn step_sim(
                 if should_swallow(new_t, d, hr, 0.90, 1.05, 0.65, 0.52) {
                     if f.len() < F_MEM_LEN { break }
                     f[b + CF_STATE] = ES_SWALLOWED.to_f32()
-                    let g_k: f32 = if kind == CK_PED { 0.055 } else if kind == CK_GOOSE || kind == CK_DOG { 0.048 } else { 0.040 }
-                    record_swallow(mut f, mut u, kind, col, rad, g_k, kind.to_f32())
+                    record_swallow(mut f, mut u, kind, col, rad, 0.35, kind.to_f32())
                     spawn_chunk(mut f, CHK_TORSO, nx, oy + 0.75, nz, dir_x * 4.0, 4.5, dir_z * 4.0, 0.26, 0.28, 0.22, col, pack_rgba(186, 12, 24), 130, true)
                     spawn_blood_stream_chain(mut f, mut u, nx, oy + 0.8, nz, 24, 0.0, 0.0)
                     spawn_blood_and_foam(mut f, mut u, nx, oy + 0.7, nz, rad, 72)
@@ -1015,14 +1023,17 @@ pub fn step_sim(
                         spawn_debris(mut f, mut u, nx, oy + 0.7, nz, rad, f1, f2, 28)
                     }
                 }
-            } else if f[b + CF_SWALLOW_T] >= FIRST_TEAR {
-                // Preserve the detached parts and stop steering. A later pull resumes at this stage.
-                let vx: f32 = f[b + CF_VX] * 0.85
-                let vz: f32 = f[b + CF_VZ] * 0.85
+            } else if released {
+                let vy: f32 = f[b + CF_VY] - 18.5 * sdt
+                let y: f32 = max_f32(0.0, oy + vy * sdt)
+                let drag: f32 = 1.0 - sdt * (if y > 0.0 { 1.2 } else { 10.0 })
+                let vx: f32 = f[b + CF_VX] * drag
+                let vz: f32 = f[b + CF_VZ] * drag
+                if y == 0.0 { vy = if vy < -2.0 { -vy * 0.22 } else { 0.0 } }
                 f[b + CF_STATE] = ES_TORN.to_f32()
                 f[b + CF_VX] = vx; f[b + CF_VZ] = vz
                 f[b + CF_X] = ox + vx * sdt; f[b + CF_Z] = oz + vz * sdt
-                f[b + CF_Y] = max_f32(0.0, oy - sdt * 6.0)
+                f[b + CF_Y] = y; f[b + CF_VY] = vy
             } else if d < hr * 8.5 + 9.0 {
                 let ph_f: f32 = f[b + CF_PHASE] + sdt * 14.5
                 let inv_d: f32 = 1.0 / d
@@ -1089,7 +1100,7 @@ pub fn step_sim(
             let dx: f32 = hx - ox; let dz: f32 = hz - oz
             let d: f32 = sqrt_f32(dx * dx + dz * dz) + 0.01
             let max_t_here: f32 = if d < hr * 2.15 + 4.5 { 1.0 } else { 0.20 }
-            let new_t: f32 = min_f32(old_t + sdt * 0.72, max_t_here)
+            let new_t: f32 = min_f32(old_t + sdt * 0.85, max_t_here)
             let inv_d: f32 = 1.0 / d
             let dir_x: f32 = dx * inv_d; let dir_z: f32 = dz * inv_d
             let tang_x: f32 = -dir_z; let tang_z: f32 = dir_x
@@ -1121,7 +1132,7 @@ pub fn step_sim(
             if should_swallow(new_t, d, hr, 0.92, 1.05, 0.75, 0.55) {
                 if f.len() < F_MEM_LEN { break }
                 f[b + VF_STATE] = ES_SWALLOWED.to_f32()
-                record_swallow(mut f, mut u, 4, col, rad, 0.080, if kind == VK_BUS { 5.0 } else { 4.0 })
+                record_swallow(mut f, mut u, 4, col, rad, 0.40, if kind == VK_BUS { 5.0 } else { 4.0 })
                 splat_blood_grid(mut f, ox, oz, 0.28)
                 spawn_debris(mut f, mut u, ox, 1.0, oz, 1.6, pack_rgba(214, 212, 206), pack_rgba(92, 96, 106), 8)
                 if kind == VK_BUS { trigger_destruction_slowmo(mut f, 0.30, 0.20, 0.48, 0.42) }
@@ -1172,7 +1183,7 @@ pub fn step_sim(
                 if should_swallow(new_t, d, hr, 0.48, 1.48, 0.32, 1.05) {
                     if f.len() < F_MEM_LEN { break }
                     f[b + PF_STATE] = ES_SWALLOWED.to_f32()
-                    record_swallow(mut f, mut u, 2, col, rad, 0.075, 2.0)
+                    record_swallow(mut f, mut u, 2, col, rad, 0.35, 2.0)
                 }
             }
         }
@@ -1205,7 +1216,7 @@ pub fn step_sim(
                     push_audio_event(mut f, EV_PLANET, 0.5, 1.0, 10.0)
                 }
             } else if rad < hr * 0.94 && d < (if kind >= BK_MIDRISE { hr * 1.48 } else { hr * 2.85 }) {
-                let new_t: f32 = min_f32(old_t + sdt * (if kind >= BK_MIDRISE { 0.62 } else { 0.56 }), 1.0)
+                let new_t: f32 = min_f32(old_t + sdt * 0.75, 1.0)
                 let inv_d: f32 = 1.0 / d
                 let dir_x: f32 = dx * inv_d; let dir_z: f32 = dz * inv_d
                 let tang_x: f32 = -dir_z; let tang_z: f32 = dir_x
@@ -1268,7 +1279,7 @@ pub fn step_sim(
                 if should_swallow(new_t, d, hr, 0.92, 1.05, 0.72, 0.55) {
                     if f.len() < F_MEM_LEN { break }
                     f[b + BF_STATE] = ES_SWALLOWED.to_f32()
-                    record_swallow(mut f, mut u, 6 + kind, c1, rad, 0.095, (6 + kind).to_f32())
+                    record_swallow(mut f, mut u, 6 + kind, c1, rad, 0.75, (6 + kind).to_f32())
                     spawn_ring_parts(mut f, 4, CHK_WALL, ox, 2.2, oz, dir_x, dir_z, rad * 0.35, 9.0, 1.8, 5.8, clamp_f32(bw * 0.17, 1.2, 2.5), clamp_f32(bh * 0.09, 0.85, 1.8), clamp_f32(bd * 0.15, 1.0, 2.2), c1, brick_c, 165, 4)
                     spawn_debris(mut f, mut u, ox, 2.6, oz, min_f32(rad * 0.45, 4.5), pack_rgba(234, 228, 216), pack_rgba(202, 202, 198), 18)
                     splat_blood_grid(mut f, ox, oz, 0.55)

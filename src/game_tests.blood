@@ -105,6 +105,53 @@ test "audio synth produces finite non-zero samples for calm and thrash metal" {
     assert peak_metal > 0.05
 }
 
+test "metal enters in the park even when growth is slow, but the title stays calm" {
+    let f = Vec.with_capacity<f32>(OFF_PILE)
+    for _ in 0..OFF_PILE { f.push(0.0) }
+    init_audio(mut f.items.slice_mut(0, OFF_PILE), 77)
+    f[ST_RADIUS] = R_START
+    f[ST_ELAPSED] = 20.0
+    for _ in 0..16u64 {
+        let _ = bh_audio(mut f.items.slice_mut(0, OFF_PILE), 1024)
+    }
+    assert f[OFF_AUDIO + AU_CHIME_FREQ] > 0.0
+    assert f[OFF_AUDIO + AU_GTR_FREQ] == 0.0
+
+    f[ST_PHASE] = PHASE_PLAY.to_f32()
+    for i in 0..390u64 {
+        f[ST_ELAPSED] = i.to_f32() * (1024.0 / 44100.0)
+        let _ = bh_audio(mut f.items.slice_mut(0, OFF_PILE), 1024)
+        if i == 86 { assert f[OFF_AUDIO + AU_GTR_FREQ] == 0.0 }
+        if i == 215 { assert f[OFF_AUDIO + AU_GTR_FREQ] > 0.0 }
+    }
+    assert f[OFF_AUDIO + AU_BPM] > 175.0
+    assert f[OFF_AUDIO + AU_CHIME_ENV] < 0.002
+    assert f[OFF_AUDIO + AU_LEAD_FREQ] == 0.0
+    assert f[ST_CHAOS] == 0.0
+}
+
+test "a movement-only demo reaches the core in two to three minutes" {
+    let f = Vec.with_capacity<f32>(F_MEM_LEN)
+    let u = Vec.with_capacity<u32>(U_MEM_LEN)
+    for _ in 0..F_MEM_LEN { f.push(0.0) }
+    for _ in 0..U_MEM_LEN { u.push(0) }
+    let _ = bh_init(mut f.items.slice_mut(0, F_MEM_LEN), mut u.items.slice_mut(0, U_MEM_LEN), 42, 98)
+    step_sim(mut f.items.slice_mut(0, F_MEM_LEN), mut u.items.slice_mut(0, U_MEM_LEN), IN_START, 0.0, 0.0, 0.05)
+    // Turn every two seconds. The route widens naturally as movement speeds up.
+    let directions: [u32; 4] = [IN_RIGHT, IN_UP, IN_LEFT, IN_DOWN]
+    for i in 0..3600u64 {
+        let home: bool = f[ST_RADIUS] >= R_CORE_UNLOCK
+        let keys: u32 = if home { 0 } else { directions[(i / 40) % 4] }
+        let dx: f32 = if home { -f[ST_HX] } else { 0.0 }
+        let dz: f32 = if home { -f[ST_HZ] } else { 0.0 }
+        step_sim(mut f.items.slice_mut(0, F_MEM_LEN), mut u.items.slice_mut(0, U_MEM_LEN), keys, dx, dz, 0.05)
+        if f[ST_PHASE] == PHASE_IMPLODE.to_f32() { break }
+    }
+    assert f[ST_PHASE] == PHASE_IMPLODE.to_f32()
+    assert f[ST_ELAPSED] >= 120.0 && f[ST_ELAPSED] <= 180.0
+    assert f[ST_TIER] == 5.0
+}
+
 test "full escalation triggers timeline slow-mo, reaches spew finale and fills pile heightmap" {
     let f = Vec.with_capacity<f32>(F_MEM_LEN)
     let u = Vec.with_capacity<u32>(U_MEM_LEN)
@@ -158,6 +205,7 @@ test "released people and animals stay torn until swallowed, but uninjured agent
         f[ST_HX] = -12.0
         step_sim(mut f.items.slice_mut(0, F_MEM_LEN), mut u.items.slice_mut(0, U_MEM_LEN), 0, 0.0, 0.0, 0.03)
         assert f[b + CF_STATE] == ES_FLEEING.to_f32()
+        assert f[b + CF_FALL] == 0.0
 
         // Leave at different stages, including the original half-torn pedestrian.
         let stage: u64 = if kind == CK_PED { 2 } else if kind == CK_DOG { 3 } else { 1 }
@@ -170,22 +218,66 @@ test "released people and animals stay torn until swallowed, but uninjured agent
         assert progress >= FIRST_TEAR
         assert f[ST_CHUNK_CURSOR] == stage.to_f32()
         f[ST_HX] = -12.0
+        f[b + CF_Y] = 0.75; f[b + CF_VY] = 0.0
+        let bounced: bool = false
         for i in 0..24u64 {
             if i == 8 { f[ST_HX] = -120.0 }
             step_sim(mut f.items.slice_mut(0, F_MEM_LEN), mut u.items.slice_mut(0, U_MEM_LEN), 0, 0.0, 0.0, 0.03)
             assert f[b + CF_STATE] == ES_TORN.to_f32()
             assert f[b + CF_SWALLOW_T] == progress
             assert f[b + CF_PHASE] == phase
+            if i == 3 {
+                assert f[b + CF_FALL] > 0.0 && f[b + CF_FALL] < HALF_PI
+                assert f[b + CF_FLEX] > 0.0
+                assert f[b + CF_VY] < 0.0
+            }
+            if f[b + CF_VY] > 0.0 { bounced = true }
         }
+        assert bounced
+        assert abs_f32(f[b + CF_FALL] - HALF_PI) < 0.03
         assert f[b + CF_Y] == 0.0
+        assert f[b + CF_VY] == 0.0
         assert f[ST_EATEN] == 0.0
 
         f[ST_HX] = f[b + CF_X]; f[ST_HZ] = f[b + CF_Z]
         for _ in 0..48u64 {
             step_sim(mut f.items.slice_mut(0, F_MEM_LEN), mut u.items.slice_mut(0, U_MEM_LEN), 0, 0.0, 0.0, 0.03)
+            assert f[b + CF_FALL] > 1.5
         }
         assert f[b + CF_STATE] == ES_SWALLOWED.to_f32()
         assert f[ST_EATEN] == 1.0
+    }
+}
+
+test "released pedestrians render flat on the ground at both levels of detail" {
+    let f = Vec.with_capacity<f32>(F_MEM_LEN)
+    let u = Vec.with_capacity<u32>(U_MEM_LEN)
+    for _ in 0..F_MEM_LEN { f.push(0.0) }
+    for _ in 0..U_MEM_LEN { u.push(0) }
+    f[ST_PHASE] = PHASE_PLAY.to_f32()
+    f[ST_RADIUS] = R_START; f[ST_HX] = -12.0
+    f[ST_CROWD_COUNT] = 1.0
+    f[OFF_CROWD + CF_STATE] = ES_TORN.to_f32()
+    f[OFF_CROWD + CF_SWALLOW_T] = SECOND_TEAR
+    for i in 0..4u32 {
+        let fallen: bool = (i & 1) != 0
+        f[ST_CAM_DIST] = if i < 2 { 20.0 } else { 72.0 }
+        f[OFF_CROWD + CF_FALL] = if fallen { HALF_PI } else { 0.0 }
+        render_frame(mut f.items.slice_mut(0, F_MEM_LEN), mut u.items.slice_mut(0, U_MEM_LEN))
+        // Reconstruct world height from the depth buffer around the lone pedestrian.
+        let tallest: f32 = 0.0
+        for row in 200..310u64 {
+            let ray_y: f32 = (269.5 - row.to_f32()) / CAM_FOCAL * CAM_COS_P - CAM_SIN_P
+            for x in 420..540u64 {
+                let iz: f32 = f[OFF_ZBUF + row * FB_W + x]
+                if iz > 0.0 { tallest = max_f32(tallest, f[ST_RC_CY] + ray_y / iz) }
+            }
+        }
+        if fallen {
+            assert tallest > 0.15 && tallest < 0.75
+        } else {
+            assert tallest > 1.5
+        }
     }
 }
 

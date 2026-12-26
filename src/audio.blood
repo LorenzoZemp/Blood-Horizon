@@ -137,6 +137,10 @@ pub fn render_audio(mut f: [f32], out_len: u32) -> u32 {
         chaos = 0.0
     } else if phase == PHASE_SPEW {
         chaos = 0.28
+    } else {
+        // Bring the rhythm guitars in during the park, even on a slow start.
+        // Reserve the last 20% (lead and peak tempo) for the growing hole.
+        chaos = lerp_f32(chaos, 1.0, min_f32(f[ST_ELAPSED] * 0.10, 0.80))
     }
 
     let radius: f32 = f[ST_RADIUS]
@@ -152,7 +156,7 @@ pub fn render_audio(mut f: [f32], out_len: u32) -> u32 {
     let drone_amp: f32 = if phase == PHASE_TITLE { 0.04 } else { 0.06 + chaos * 0.14 }
     let w_chime: f32 = clamp_f32(1.0 - chaos * 1.65, 0.0, 1.0)
     let w_metal: f32 = smoothstep_f32(0.32, 0.80, chaos)
-    let w_lead: f32 = smoothstep_f32(0.68, 0.96, chaos)
+    let w_lead: f32 = smoothstep_f32(0.84, 0.98, chaos)
     let w_bass: f32 = 0.18 + chaos * 0.16
     let step: u32 = a[AU_STEP].to_u32()
     let bar: u32 = a[AU_BAR].to_u32()
