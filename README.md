@@ -1,6 +1,6 @@
 # Blood Horizon
 
-**Blood Horizon** is a 60+ FPS, software-rendered 3D black-hole city-devouring game written in **100% pure [Blood](https://github.com/anomalyco/blood)** (`7,090` lines across 11 modules, zero external packages, zero WebAssembly imports) that compiles to a freestanding **`99,905`-byte (`97.56 KiB` / `99.91 KB`)** WebAssembly binary (**`51,192` bytes gzipped**).
+**Blood Horizon** is a 60+ FPS, software-rendered 3D black-hole city-devouring game written in **100% pure [Blood](https://github.com/anomalyco/blood)** (`7,263` lines across 11 modules, zero external packages, zero WebAssembly imports) that compiles to a freestanding **`98,641`-byte (`96.33 KiB` / `98.64 KB`)** WebAssembly binary (**`50,754` bytes gzipped**).
 
 Everything—the 3D triangle rasterizer, inverse-Z buffer, analytical raycast city & Kerr black-hole gravitational lensing shader, 5-tap screen-space metaball blood fluid solver, 3,800-agent spatial-grid crowd AI, 640-vehicle lane traffic simulation, multi-stage destruction & spaghettification physics, analytical SDF vector font & HUD renderer, and 44.1 kHz procedural thrash-metal + SFX synthesizer—lives inside `game.wasm`.
 
@@ -8,10 +8,12 @@ Everything—the 3D triangle rasterizer, inverse-Z buffer, analytical raycast ci
 
 ## Highlights & Verified Metrics
 
+The file sizes reflect the current build. Timing measurements are from the original optimization run at `1ff6f7a`.
+
 | Metric | Baseline (`c546014`) | Final Build | Improvement |
 | :--- | ---: | ---: | ---: |
-| **Raw `game.wasm` size** | `195,848 B` (`191.26 KiB`) | **`99,905 B`** (`97.56 KiB` / `99.91 KB`) | **-49.0%** |
-| **Gzip `game.wasm` size** | `82,636 B` (`80.70 KiB`) | **`51,192 B`** (`49.99 KiB`) | **-38.1%** |
+| **Raw `game.wasm` size** | `195,848 B` (`191.26 KiB`) | **`98,641 B`** (`96.33 KiB` / `98.64 KB`) | **-49.6%** |
+| **Gzip `game.wasm` size** | `82,636 B` (`80.70 KiB`) | **`50,754 B`** (`49.56 KiB`) | **-38.6%** |
 | **World generation (`bh_init`)** | `32.66 ms` | **`3.48 ms`** | **9.4× faster** |
 | **WASM `bh_tick` (525-frame, 5-stage V8 benchmark)** | `51.75 ms` mean (`0.0% <= 16.67 ms`) | **`11.27–13.12 ms`** mean (`89.5–99.8% <= 16.67 ms`) | **4.0–4.6× faster** |
 | **Live Browser Telemetry (Chrome)** | — | **99–101 FPS** (early play) / **72–83 FPS** (61.2m downtown, 30.7k tris, 5.6k pts) | **Sustained 60+ FPS** |
@@ -39,21 +41,21 @@ Package {
 
 [`index.html`](index.html) (183 lines) is strictly a zero-logic browser harness: it fetches `game.wasm`, instantiates it with an empty import object (`WebAssembly.instantiate(bytes, {})`), allocates the two linear-memory arenas via `blood_alloc`, forwards keyboard/pointer input bits to `bh_tick`, copies the `960×540` RGBA framebuffer with `ctx.putImageData`, and copies 1024-sample mono `Float32Array` chunks from `bh_audio` into WebAudio. Zero rendering, physics, AI, math, or audio synthesis exists in JavaScript.
 
-### Module Map (`7,090` LOC of Pure Blood)
+### Module Map (`7,263` LOC of Pure Blood)
 
 | File | LOC | Role |
 | :--- | ---: | :--- |
 | [`src/main.blood`](src/main.blood) | 61 | Freestanding WASM exports: `bh_init`, `bh_tick`, `bh_audio`, `bh_root` |
-| [`src/constants.blood`](src/constants.blood) | 375 | Unified 2-arena memory layout, entity strides, world/physics/audio constants |
+| [`src/constants.blood`](src/constants.blood) | 381 | Unified 2-arena memory layout, entity strides, world/physics/audio constants |
 | [`src/math.blood`](src/math.blood) | 296 | Branchless trig (`sin_fast`), SWAR integer RGBA `lerp_rgba`/`scale_rgba`/`pack_rgba`, `rgb_at`, damped springs, easing, 2D noise, 2D/3D curl noise, PRNG |
 | [`src/world.blood`](src/world.blood) | 554 | Deterministic 15×15 masterplanned city generator (park, suburbs, midtown, skyline, 36 coastal cliffs, molten core, 640 vehicles, 3,800 crowd) |
 | [`src/collision.blood`](src/collision.blood) | 426 | Uniform 32×32 spatial hash grid (`[i32; 6400]`), AABB/circle push-out, hole wall sliding, O(1) crowd steering & 2-pass separation |
-| [`src/sim.blood`](src/sim.blood) | 1,393 | Core game loop: movement, slow-mo timeline & impact flash, multi-stage tearing (limbs/vehicles/buildings), 768 detached 3D chunks, blood grid advection, swap-remove particle pool, planetary spew finale |
-| [`src/gfx3d.blood`](src/gfx3d.blood) | 1,203 | Exact scanline-span inverse-Z triangle rasterizer, 3D spaghettification vertex warp, flat+fog+horizon face shading, boxes/frustums/spheres/tubes/umbrellas/roofs/cliffs, articulated characters, vehicles, chunks |
-| [`src/render.blood`](src/render.blood) | 1,777 | 10-pass software renderer: Early-Z buildings, analytical raycast ground & Kerr lensing, ground contact shadows, props/vehicles/crowd/chunks, 5-tap metaball fluid & reconstruction, fused depth outlines + vignette + grade |
+| [`src/sim.blood`](src/sim.blood) | 1,402 | Core game loop: movement, slow-mo timeline & impact flash, multi-stage tearing (limbs/vehicles/buildings), 768 detached 3D chunks, blood grid advection, swap-remove particle pool, planetary spew finale |
+| [`src/gfx3d.blood`](src/gfx3d.blood) | 1,206 | Exact scanline-span inverse-Z triangle rasterizer, 3D spaghettification vertex warp, flat+fog+horizon face shading, boxes/frustums/spheres/tubes/umbrellas/roofs/cliffs, articulated characters, vehicles, chunks |
+| [`src/render.blood`](src/render.blood) | 1,805 | 10-pass software renderer: Early-Z buildings, analytical raycast ground & Kerr lensing, ground contact shadows, props/vehicles/crowd/chunks, 5-tap metaball fluid & reconstruction, fused depth outlines + vignette + grade |
 | [`src/hud.blood`](src/hud.blood) | 571 | Analytical SDF rounded cream cards, drop shadows, progress bars, and bytecode-driven geometric sans-serif SDF vector font |
 | [`src/audio.blood`](src/audio.blood) | 295 | 44.1 kHz procedural adaptive soundtrack (calm chimes -> thrash metal + lead solo + double kick + singularity drone) & 16-voice polyphonic SFX |
-| [`src/game_tests.blood`](src/game_tests.blood) | 139 | Native `blood test` verification suite (city layout, collision/tearing, audio finiteness, full escalation to spew finale) |
+| [`src/game_tests.blood`](src/game_tests.blood) | 266 | Native `blood test` verification suite (city layout, collision, permanent crowd damage, building opacity, audio finiteness, full escalation to spew finale) |
 
 ---
 
@@ -91,10 +93,11 @@ Every frame runs a 10-pass pipeline in [`src/render.blood`](src/render.blood) an
 1. **Pass 1 — Early-Z Buildings First:** Renders houses, shops with striped awnings, 8 architectural midrise styles (stepped Art-Deco, glass curtain walls, water towers, twin antennas, helipads), shearing 3-tier towers, skyscrapers, coastal cliffs, and the planetary core *before* the ground. Writing `1 / cz` into `OFF_ZBUF` early-Z occludes 35–50% of expensive ground pixels in dense city views.
 2. **Pass 2 — Analytical Raycast Ground & Kerr Black Hole Lensing:** Casts one camera ray per scanline to the ground plane `y = 0`. Pixels outside the event-horizon influence shade the analytical 15×15 island (cobblestone park plaza, flower beds, crosswalks, curbs, sidewalks, backyard pools & wooden decks, downtown plazas, coastal beach waves, ocean). Pixels near the singularity apply world-space gravitational swirl/bend, an asymmetric Kerr Doppler-beamed photon crescent, a volumetric dark absorption collar, and bilinearly sampled organic blood puddles.
 3. **Pass 2.5 — Pure-Ground Contact Shadows:** Projects soft shadow ellipses onto pixels whose `OFF_ZBUF` matches the ground ray depth within tolerance (`abs(zbuf - inv_tg) <= iz_tol`), ensuring shadows never darken building walls or pit interiors.
-4. **Pass 3–5.5 — Props, Traffic, Articulated Crowd & 3D Tumbling Chunks:** Renders fountains with animated 3-stage water arcs, cafes, hot-dog carts, cycling traffic lights, gravitationally leaning street lamps, blossom/fruit trees, 5 vehicle classes (with flashing police lightbars and progressive tearing), articulated humans/geese/pigeons/dogs with multi-stage limb tearing, and 768 detached tumbling 3D chunks (limbs, heads, torsos, wheels, glass panes, walls, roofs).
+4. **Pass 3–5.5 — Props, Traffic, Articulated Crowd & 3D Tumbling Chunks:** Renders fountains with animated 3-stage water arcs, cafes, hot-dog carts, cycling traffic lights, gravitationally leaning street lamps, blossom/fruit trees, 5 vehicle classes (with flashing police lightbars and progressive tearing), articulated humans/geese/pigeons/dogs with multi-stage limb tearing, and 768 detached tumbling 3D chunks (limbs, heads, torsos, wheels, glass panes, walls, roofs). After the first tear, people and animals stop fleeing and keep their damage when the hole moves away. A later pull resumes from the same stage.
 5. **Pass 6 + 6.5 — Screen-Space Metaball Blood Ribbons & Dust Plumes:** Projects live blood-stream particles as 5-tap velocity-stretched splats into `OFF_FB` (reused as a density field), then reconstructs crisp glossy crimson surfaces inside the tight active bounding box `[f_min_x..f_max_x] × [f_min_y..f_max_y]` using screen-space density gradients for specular glints and horizon darkening. Seismic debris puffs render as faceted 3D low-poly domes/spheres.
-6. **Fused Pass 7 + 8 + 9 — Depth Outlines, Copy & Cinematic Grade:** A single `960×540` pass reads `OFF_FB_RAW`, detects inverse-Z silhouette discontinuities with zero divisions, multiplies outline darkening and radial vignette into one SWAR integer scale (`ki`), applies additive crimson impact flash when active, and writes directly to `OFF_FB`.
-7. **Pass 10 — Analytical SDF Vector HUD:** Renders rounded cream cards with soft shadows, progress tracks, and anti-aliased geometric vector typography directly into `OFF_FB`.
+6. **Foreground buildings.** When a building blocks the view of the hole, the renderer saves the scene in `OFF_FB` after the fluid pass and draws the obstruction with depth testing. The next pass blends the nearest surface at 25% opacity once per pixel, even where windows and walls overlap. Towers extending above the camera show their lower floors.
+7. **Fused Pass 7 + 8 + 9 — Depth Outlines, Copy & Cinematic Grade:** A single `960×540` pass reads `OFF_FB_RAW`, detects inverse-Z silhouette discontinuities with zero divisions, multiplies outline darkening and radial vignette into one SWAR integer scale (`ki`), applies additive crimson impact flash when active, and writes directly to `OFF_FB`.
+8. **Pass 10 — Analytical SDF Vector HUD:** Renders rounded cream cards with soft shadows, progress tracks, and anti-aliased geometric vector typography directly into `OFF_FB`.
 
 ### 3. Procedural 44.1 kHz Audio Synthesizer
 
@@ -121,7 +124,7 @@ Starting from the polished feature-complete baseline (`195,848 B` raw WASM, `51.
    - Fused depth outlines, framebuffer copy, vignette, and impact flash into a single pass (`apply_outlines_and_grade`) with pre-multiplied row vignette coefficients.
    - Eliminated per-pixel bounds-check waste in Pass 6 metaball splatting by skipping rows with `dy² >= r²` and incrementing `dx_f += 1.0`.
 
-### Getting Under 100 KB (`195,848 B -> 99,905 B`, -49.0%)
+### Getting Under 100 KB (`195,848 B -> 98,641 B`, -49.6%)
 
 Profiling the compiled WASM with custom section/function-size tooling revealed three primary size drivers: external dependencies, `f32.const` immediates (5 bytes each—over 4,500 in the binary!), and duplicated procedural code / aggressive LLVM inlining.
 
@@ -133,7 +136,7 @@ Profiling the compiled WASM with custom section/function-size tooling revealed t
    - `VEH_F: [i8; 126]` + `VEH_M: [u8; 63]` (bus, van, car, taxi details)
    - `PBOX_F: [i8; 48]`, `FTN_G: [u8; 52]`, `TREE_SP: [i8; 24]`, `SKY_T: [u8; 9]`, `SH_T: [u8; 18]`
    - `YARD_F: [i8; 124]`, `YARD_K: [u8; 31]`, `YARD_CI: [u8; 31]`, `LOT_D: [u8; 16]`
-   - `VCHK_F: [i8; 63]`, `TEAR_F: [i8; 39]` (vehicle & 3-stage crowd tearing)
+   - `VCHK_F: [i8; 63]`, `TEAR_F: [i8; 36]` (vehicle & 3-stage crowd tearing)
    - Packed all `[u32; N]` color palettes into flat `[u8; 3*N]` RGB byte arrays (`R_PAL`, `W_PAL`, `G_PAL`, `VCHK_PAL`) read via `rgb_at`, deduplicating repeated yard colors.
 3. **Bytecode SDF Vector Font + 64-Bit Presence Mask (`-10+ KB`):**
    Replaced 43 hardcoded per-glyph SDF functions with a single 634-byte stroke/arc/stadium bytecode table (`GLYPH_OPS: [u8; 634]`) indexed by a 64-bit ASCII presence bitmask (`GLYPH_MASK: u64 = 0x03FFFFFF03FF7A01`, with `'0'` aliasing `'O'`). Resolving the glyph bytecode offset once per character in `draw_vec_char` eliminated the 116-byte `GLYPH_OFF` offset table *and* made HUD rendering faster.
@@ -144,7 +147,7 @@ Profiling the compiled WASM with custom section/function-size tooling revealed t
    - Merged repeated `add_bldg`, `add_prop`, and `add_crowd` call sites in `build_world` to stop LLVM from duplicating inlined entity-insertion bodies across `bh_init`.
    - Cached 36 audio state scalars in a local `[f32; 36]` array with `adv_osc`/`lpf_a` helpers and 16-bit drum bitmasks in [`src/audio.blood`](src/audio.blood).
 5. **Compiler & Binaryen Pipeline (`build.sh`):**
-   Compiles with `blood build --target wasm32-unknown-unknown --emit cdylib --opt z`, then runs `wasm-opt -Oz --traps-never-happen --ignore-implicit-traps --converge --merge-similar-functions --reorder-functions --low-memory-unused --strip-debug --strip-producers` (with SIMD, bulk-memory, nontrapping float-to-int, sign-ext, mutable-globals, multivalue, and reference-types enabled). Adding `--traps-never-happen --ignore-implicit-traps` alone saved `1,744 B` with zero pixel diff by letting Binaryen fold provably-safe slice trap checks.
+   Compiles with `blood build --target wasm32-unknown-unknown --emit cdylib --opt z`, then runs `wasm-opt -Oz --flatten --rereloop -Oz --traps-never-happen --ignore-implicit-traps --converge --merge-similar-functions --reorder-functions --low-memory-unused --strip-debug --strip-producers` (with SIMD, bulk-memory, nontrapping float-to-int, sign-ext, mutable-globals, multivalue, and reference-types enabled). Adding `--traps-never-happen --ignore-implicit-traps` alone saved `1,744 B` with zero pixel diff by letting Binaryen fold provably-safe slice trap checks.
 
 #### What *Didn't* Work (Measured Lessons)
 - **Binaryen `--outlining`**: Increased `game.wasm` by `+7 KB` due to call-frame overhead.
@@ -157,12 +160,14 @@ Profiling the compiled WASM with custom section/function-size tooling revealed t
 
 ### Prerequisites
 - [Blood compiler](https://github.com/anomalyco/blood) (`v0.0.21+`, `blood` on `PATH` or `~/.blood/bin/blood`) with LLVM `clang` and `wasm-ld`
-- [Binaryen](https://github.com/WebAssembly/binaryen) `wasm-opt` (optional, used automatically by `build.sh` for `< 100 KB` output)
+- [Binaryen](https://github.com/WebAssembly/binaryen) `wasm-opt` for the default size-checked build (tested with Binaryen 134)
 
 ### Build `game.wasm`
 ```bash
 ./build.sh
 ```
+
+The default build checks the raw binary before replacing `game.wasm` and fails at 100,000 bytes or more. For local debugging, `USE_WASM_OPT=0 ./build.sh` skips optimization and the size check.
 
 ### Run Unit Tests
 ```bash

@@ -350,11 +350,12 @@ priv fn spawn_debris(mut f: [f32], mut u: [u32], wx: f32, wy: f32, wz: f32, obj_
 
 const MS_THR: [u8; 7] = [5, 10, 20, 35, 50, 75, 99]
 const TIER_THR: [f32; 4] = [R_TIER2, R_TIER3, R_TIER4, R_TIER5]
-// Crowd 3-stage tear table (13 bytes x 3): thr(*0.01), sx/sy/sz(*0.005), oy/vd/vt/vy/by/barch/bswirl(*0.05), bsegs, pts
-const TEAR_F: [i8; 39] = [
-    26, 64, 17, 12,  20, 90, 64, 96, 22, 23, 11,  12, 25,
-    52, 72, 19, 14,  16, 76, -84, 108, 18, 25, -17, 14, 35,
-    74, 46, 46, 46,  29, 104, 56, 124, 27, 39, 9,  18, 50,
+const TEAR_AT: [f32; 3] = [FIRST_TEAR, SECOND_TEAR, HEAD_TEAR]
+// Crowd 3-stage tear table (12 bytes x 3): sx/sy/sz(*0.005), oy/vd/vt/vy/by/barch/bswirl(*0.05), bsegs, pts
+const TEAR_F: [i8; 36] = [
+    64, 17, 12,  20, 90, 64, 96, 22, 23, 11,  12, 25,
+    72, 19, 14,  16, 76, -84, 108, 18, 25, -17, 14, 35,
+    46, 46, 46,  29, 104, 56, 124, 27, 39, 9,  18, 50,
 ]
 
 @overflow(wrap)
@@ -977,20 +978,20 @@ pub fn step_sim(
 
                 let ts_i: u64 = 0
                 while ts_i < 3 {
-                    let to: u64 = ts_i * 13
-                    let thr: f32 = TEAR_F[to].to_f32() * 0.01
+                    let to: u64 = ts_i * 12
+                    let thr: f32 = TEAR_AT[ts_i]
                     if old_t < thr && new_t >= thr {
-                        let r_vy: f32 = TEAR_F[to + 7].to_f32() * 0.05 + state_rand(mut f) * 2.5
+                        let r_vy: f32 = TEAR_F[to + 6].to_f32() * 0.05 + state_rand(mut f) * 2.5
                         let c1_l: u32 = if ts_i == 0 { if kind == CK_GOOSE { pack_rgba(248, 248, 242) } else { col } } else if ts_i == 1 { if kind == CK_PED { pants_col } else { col } } else if kind == CK_PED { skin_col } else { col }
                         let c2_l: u32 = if ts_i == 0 { if kind == CK_PED { skin_col } else { c1_l } } else if ts_i == 1 { pack_rgba(58, 46, 42) } else if kind == CK_PED { pack_rgba(118, 76, 44) } else { pack_rgba(255, 132, 28) }
-                        spawn_rel(mut f, if ts_i == 2 { CHK_HEAD } else { CHK_LIMB }, nx, oy + TEAR_F[to + 4].to_f32() * 0.05, nz, dir_x, dir_z, 0.0, 0.0, TEAR_F[to + 5].to_f32() * 0.05, TEAR_F[to + 6].to_f32() * 0.05, r_vy, TEAR_F[to + 1].to_f32() * 0.005, TEAR_F[to + 2].to_f32() * 0.005, TEAR_F[to + 3].to_f32() * 0.005, c1_l, c2_l, 190 + ts_i.to_u32() * 15, true)
+                        spawn_rel(mut f, if ts_i == 2 { CHK_HEAD } else { CHK_LIMB }, nx, oy + TEAR_F[to + 3].to_f32() * 0.05, nz, dir_x, dir_z, 0.0, 0.0, TEAR_F[to + 4].to_f32() * 0.05, TEAR_F[to + 5].to_f32() * 0.05, r_vy, TEAR_F[to].to_f32() * 0.005, TEAR_F[to + 1].to_f32() * 0.005, TEAR_F[to + 2].to_f32() * 0.005, c1_l, c2_l, 190 + ts_i.to_u32() * 15, true)
                         if ts_i == 2 || hr < 6.5 {
-                            spawn_blood_stream_chain(mut f, mut u, nx, oy + TEAR_F[to + 8].to_f32() * 0.05, nz, TEAR_F[to + 11].to_u64(), TEAR_F[to + 9].to_f32() * 0.05, TEAR_F[to + 10].to_f32() * 0.05)
+                            spawn_blood_stream_chain(mut f, mut u, nx, oy + TEAR_F[to + 7].to_f32() * 0.05, nz, TEAR_F[to + 10].to_u64(), TEAR_F[to + 8].to_f32() * 0.05, TEAR_F[to + 9].to_f32() * 0.05)
                             if ts_i == 1 { spawn_blood_stream_chain(mut f, mut u, nx, oy + 0.85, nz, 14, 0.0, 0.0) }
                         } else {
                             splat_blood_grid(mut f, nx, nz, if ts_i == 0 { 0.28 } else { 0.36 })
                         }
-                        add_score_shake(mut f, TEAR_F[to + 12].to_f32(), if ts_i == 0 { 0.22 } else { 0.0 })
+                        add_score_shake(mut f, TEAR_F[to + 11].to_f32(), if ts_i == 0 { 0.22 } else { 0.0 })
                     }
                     ts_i += 1
                 }
@@ -1014,6 +1015,14 @@ pub fn step_sim(
                         spawn_debris(mut f, mut u, nx, oy + 0.7, nz, rad, f1, f2, 28)
                     }
                 }
+            } else if f[b + CF_SWALLOW_T] >= FIRST_TEAR {
+                // Preserve the detached parts and stop steering. A later pull resumes at this stage.
+                let vx: f32 = f[b + CF_VX] * 0.85
+                let vz: f32 = f[b + CF_VZ] * 0.85
+                f[b + CF_STATE] = ES_TORN.to_f32()
+                f[b + CF_VX] = vx; f[b + CF_VZ] = vz
+                f[b + CF_X] = ox + vx * sdt; f[b + CF_Z] = oz + vz * sdt
+                f[b + CF_Y] = max_f32(0.0, oy - sdt * 6.0)
             } else if d < hr * 8.5 + 9.0 {
                 let ph_f: f32 = f[b + CF_PHASE] + sdt * 14.5
                 let inv_d: f32 = 1.0 / d
@@ -1245,12 +1254,12 @@ pub fn step_sim(
                     let tvy: f32 = 4.5 + state_rand(mut f) * 3.0
                     let tvz: f32 = state_rand_range(mut f, -1.8, 1.8)
                     spawn_bldg_slab(mut f, CHK_WALL, sx_w, remain_h * 0.72, sz_w, dir_x * (9.2 + hr * 0.72) + tang_x * tvx, tvy, dir_z * (9.2 + hr * 0.72) + tang_z * tvz, bw, bh, bd, c1, brick_c, 165)
-                    if kind < BK_MIDRISE && ((frame_u + bi.to_u32()) % 10) == 0 {
+                    if kind < BK_MIDRISE {
                         let ex2: f32 = ox + dir_x * rad * 0.62
                         let ez2: f32 = oz + dir_z * rad * 0.62 + 2.2
                         splat_blood_grid(mut f, ex2, ez2, 0.65)
                         spawn_blood_stream_chain(mut f, mut u, ex2, 2.2, ez2, 12, 1.25, 1.25)
-                    } else if kind >= BK_MIDRISE && ((frame_u + bi.to_u32()) % 14) == 0 {
+                    } else if ((frame_u + bi.to_u32()) & 1) == 0 {
                         spawn_debris(mut f, mut u, sx_w, max_f32(1.5, remain_h * 0.22), sz_w, min_f32(rad * 0.36, 4.8), pack_rgba(248, 240, 224), pack_rgba(226, 218, 204), 6)
                         spawn_rel(mut f, CHK_GLASS, sx_w, remain_h * 0.55, sz_w, dir_x, dir_z, 0.0, 0.0, 9.5, 3.0, 5.2, 1.35, 0.16, 1.15, pack_rgba(156, 228, 252), c2, 155, false)
                     }

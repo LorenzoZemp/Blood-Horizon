@@ -592,10 +592,10 @@ pub fn draw_lowpoly_sphere_3d(mut u: [u32], mut f: [f32], cx: f32, cy: f32, cz: 
     draw_sphere_6(mut u, mut f, cx, cy, cz, rx, ry, rz, col, false)
 }
 
-/// 4-sided low-poly cone/pyramid.
+/// 4-sided low-poly vertical cone/pyramid.
 @overflow(wrap)
-pub fn draw_cone_3d(mut u: [u32], mut f: [f32], bx: f32, by: f32, bz: f32, tx: f32, ty: f32, tz: f32, rb: f32, col: u32) {
-    draw_tube_4(mut u, mut f, bx, by, bz, tx, ty, tz, rb, 0.0, col)
+pub fn draw_cone_3d(mut u: [u32], mut f: [f32], x: f32, y0: f32, y1: f32, z: f32, rb: f32, col: u32) {
+    draw_tube_4(mut u, mut f, x, y0, z, x, y1, z, rb, 0.0, col)
 }
 
 /// Jagged 7-sided rocky coastal archipelago cliff with grass cap & layered base!
@@ -690,13 +690,13 @@ pub fn draw_human_3d(
     sn: f32,
     ph: f32,
     st: u32,
+    tear: f32,
     shirt_col: u32,
     seed: u32,
 ) {
     if f.len() < 256 { return }
     let is_flee: bool = st == ES_FLEEING
     let is_pull: bool = st == ES_PULLING
-    let tear: f32 = if is_pull { f[ST_RC_SPAG] } else { 0.0 }
     let pull_dx: f32 = f[ST_HX] - ox; let pull_dz: f32 = f[ST_HZ] - oz
     let stride: f32 = sin_f32(ph) * (if is_flee { 0.30 } else if is_pull { 0.28 } else { 0.16 })
     let lean_var: f32 = ((seed & 7).to_f32() / 7.0) * 0.10 - 0.04
@@ -712,7 +712,7 @@ pub fn draw_human_3d(
     let leg_s: f32 = -1.0
     while leg_s <= 1.0 {
         let lr: f32 = 0.11 * leg_s
-        if leg_s > 0.0 || tear < 0.52 {
+        if leg_s > 0.0 || tear < SECOND_TEAR {
             let st_l: f32 = -stride * leg_s
             char_tube(mut u, mut f, ox, oy, oz, cs, sn, 0.0, 0.62, lr, st_l, 0.08, lr, 0.10, 0.075, pants_col)
             draw_lowpoly_sphere_3d(mut u, mut f, ox + cs * (st_l + 0.05) - sn * lr, oy + 0.06, oz + sn * (st_l + 0.05) + cs * lr, 0.09, 0.06, 0.11, shoe_col)
@@ -736,7 +736,7 @@ pub fn draw_human_3d(
     let arm_s: f32 = -1.0
     while arm_s <= 1.0 {
         let ar0: f32 = 0.24 * arm_s
-        let intact: bool = if arm_s < 0.0 { tear < 0.26 } else { tear < 0.52 }
+        let intact: bool = if arm_s < 0.0 { tear < FIRST_TEAR } else { tear < SECOND_TEAR }
         if intact {
             let af1: f32 = stride * 0.85 * arm_s
             let ar1: f32 = 0.36 * arm_s
@@ -759,7 +759,7 @@ pub fn draw_human_3d(
     }
 
     let hx_w: f32 = tx + cs * 0.03; let hz_w: f32 = tz + sn * 0.03
-    if tear < 0.74 {
+    if tear < HEAD_TEAR {
         sp_e(mut u, mut f, hx_w, oy + 1.62, hz_w, 0.23, 0.24, skin_col)
         char_tube(mut u, mut f, hx_w, oy, hz_w, cs, sn, 0.18, 1.60, 0.0, 0.34, 1.56, 0.0, 0.06, 0.0, scale_rgba(skin_col, 0.94))
         sym_eyes(mut u, mut f, hx_w, oy + 1.66, hz_w, cs, sn, 0.20, 0.085, 0.032, pack_rgba(32, 28, 32))
@@ -781,7 +781,7 @@ pub fn draw_human_3d(
         draw_frustum_6(mut u, mut f, ox, oy + 0.54, oz, 0.23, 0.19, ox, oy + 0.64, oz, 0.23, 0.19, cs, sn, pack_rgba(78, 56, 44), false, false)
     }
 
-    if tear < 0.74 {
+    if tear < HEAD_TEAR {
         let hat_k: u32 = seed % 5
         if hat_k == 0 {
             frus_v(mut u, mut f, hx_w, oy + 1.76, oy + 1.80, hz_w, 0.42, 0.38, cs, sn, pack_rgba(232, 198, 122), true, true)
@@ -803,23 +803,23 @@ pub fn draw_human_3d(
 
 /// Fast mid-LOD villager (~18 tris)
 @overflow(wrap)
-pub fn draw_human_mid_3d(mut u: [u32], mut f: [f32], ox: f32, oy: f32, oz: f32, cs: f32, sn: f32, shirt_col: u32, seed: u32) {
+pub fn draw_human_mid_3d(mut u: [u32], mut f: [f32], ox: f32, oy: f32, oz: f32, cs: f32, sn: f32, tear: f32, shirt_col: u32, seed: u32) {
     let pants_col: u32 = if (seed & 1) == 0 { pack_rgba(74, 98, 138) } else { pack_rgba(118, 86, 62) }
-    let hat_col: u32 = rgb_at(G_PAL, 12 + (seed & 3).to_u64())
     draw_box_3d(mut u, mut f, ox, oy + 0.30, oz, 0.16, 0.30, 0.16, cs, sn, pants_col, pants_col, 1, false)
     draw_frustum_6(mut u, mut f, ox, oy + 0.56, oz, 0.22, 0.18, ox, oy + 1.28, oz, 0.26, 0.20, cs, sn, shirt_col, true, false)
+    if tear >= HEAD_TEAR { return }
     sp_u(mut u, mut f, ox, oy + 1.60, oz, 0.23, pack_rgba(244, 204, 174))
+    let hat_col: u32 = rgb_at(G_PAL, 12 + (seed & 3).to_u64())
     frus_v(mut u, mut f, ox, oy + 1.74, oy + 1.88, oz, 0.28, 0.20, cs, sn, hat_col, true, false)
 }
 
 /// Iconic Untitled Goose Game low-poly white goose!
 @overflow(wrap)
-pub fn draw_goose_3d(mut u: [u32], mut f: [f32], ox: f32, oy: f32, oz: f32, cs: f32, sn: f32, ph: f32, st: u32, seed: u32) {
+pub fn draw_goose_3d(mut u: [u32], mut f: [f32], ox: f32, oy: f32, oz: f32, cs: f32, sn: f32, ph: f32, st: u32, tear: f32, seed: u32) {
     let white: u32 = pack_rgba(248, 248, 242)
     let cream: u32 = pack_rgba(232, 232, 224)
     let orange: u32 = pack_rgba(255, 132, 28)
     let is_panic: bool = st == ES_FLEEING || st == ES_PULLING
-    let tear: f32 = if st == ES_PULLING { f[ST_RC_SPAG] } else { 0.0 }
     let wound_c: u32 = pack_rgba(196, 12, 24)
     let step: f32 = sin_f32(ph * 1.4) * (if is_panic { 0.18 } else { 0.10 })
     let flap: f32 = if is_panic { abs_f32(sin_f32(ph * 2.5)) * 0.48 } else { 0.0 }
@@ -828,7 +828,7 @@ pub fn draw_goose_3d(mut u: [u32], mut f: [f32], ox: f32, oy: f32, oz: f32, cs: 
 
     let gs: f32 = -1.0
     while gs <= 1.0 {
-        if gs > 0.0 || tear < 0.52 {
+        if gs > 0.0 || tear < SECOND_TEAR {
             let gr: f32 = 0.11 * gs; let gf: f32 = -step * gs
             char_tube(mut u, mut f, ox, oy, oz, cs, sn, 0.0, 0.34, gr, gf, 0.04, gr, 0.045, 0.04, orange)
             vbox(mut u, mut f, ox, oy, oz, cs, sn, gf + 0.05, 0.025, gr, 0.09, 0.022, 0.065, orange, orange, false)
@@ -840,7 +840,7 @@ pub fn draw_goose_3d(mut u: [u32], mut f: [f32], ox: f32, oy: f32, oz: f32, cs: 
     char_tube(mut u, mut f, ox, oy, oz, cs, sn, -0.30, 0.48, 0.0, 0.28, 0.52, 0.0, 0.22, 0.20, body_c)
     char_tube(mut u, mut f, ox, oy, oz, cs, sn, -0.28, 0.52, 0.0, -0.56, 0.72, 0.0, 0.13, 0.0, cream)
 
-    if tear < 0.74 {
+    if tear < HEAD_TEAR {
         char_tube(mut u, mut f, ox, oy, oz, cs, sn, 0.20, 0.56, 0.0, neck_fwd, neck_dy, 0.0, 0.11, 0.075, white)
         if (seed & 3) == 0 {
             let bf: f32 = 0.20 + (neck_fwd - 0.20) * 0.55
@@ -856,7 +856,7 @@ pub fn draw_goose_3d(mut u: [u32], mut f: [f32], ox: f32, oy: f32, oz: f32, cs: 
 
     let ws_g: f32 = -1.0
     while ws_g <= 1.0 {
-        if (ws_g < 0.0 && tear < 0.26) || (ws_g > 0.0 && tear < 0.52) {
+        if (ws_g < 0.0 && tear < FIRST_TEAR) || (ws_g > 0.0 && tear < SECOND_TEAR) {
             draw_wing_tri(mut u, mut f, ox, oy, oz, cs, sn, ws_g, 0.10, -0.22, -0.08, 0.18, 0.28 + flap, 0.58, 0.56, 0.44 + flap * 0.85, cream)
         } else {
             char_sp(mut u, mut f, ox, oy, oz, cs, sn, 0.0, 0.56, 0.18 * ws_g, 0.09, 0.08, wound_c)
@@ -867,40 +867,43 @@ pub fn draw_goose_3d(mut u: [u32], mut f: [f32], ox: f32, oy: f32, oz: f32, cs: 
 
 /// Charming low-poly city pigeon!
 @overflow(wrap)
-pub fn draw_pigeon_3d(mut u: [u32], mut f: [f32], ox: f32, oy: f32, oz: f32, cs: f32, sn: f32, ph: f32, st: u32) {
+pub fn draw_pigeon_3d(mut u: [u32], mut f: [f32], ox: f32, oy: f32, oz: f32, cs: f32, sn: f32, ph: f32, st: u32, tear: f32) {
     let body_c: u32 = pack_rgba(148, 162, 184)
     let slate_c: u32 = pack_rgba(88, 98, 118)
     let is_panic: bool = st == ES_FLEEING || st == ES_PULLING
     let fly_h: f32 = if is_panic { 0.35 + abs_f32(sin_f32(ph * 2.4)) * 0.25 } else { 0.0 }
     let flap: f32 = if is_panic { abs_f32(sin_f32(ph * 3.0)) * 0.32 } else { 0.0 }
-    let hf: f32 = 0.16 + sin_f32(ph * 2.0) * 0.06
     let by: f32 = oy + 0.28 + fly_h
 
     sp_e(mut u, mut f, ox, by, oz, 0.19, 0.16, body_c)
     char_tube(mut u, mut f, ox, by, oz, cs, sn, -0.14, 0.02, 0.0, -0.36, 0.06, 0.0, 0.10, 0.0, slate_c)
-    draw_frustum_6(mut u, mut f, ox + cs * 0.10, by + 0.08, oz + sn * 0.10, 0.09, 0.09, ox + cs * hf, by + 0.24, oz + sn * hf, 0.075, 0.075, cs, sn, pack_rgba(72, 162, 138), true, false)
-    char_sp(mut u, mut f, ox, by, oz, cs, sn, hf + 0.02, 0.28, 0.0, 0.085, 0.085, body_c)
-    char_tube(mut u, mut f, ox, by, oz, cs, sn, hf + 0.08, 0.28, 0.0, hf + 0.18, 0.26, 0.0, 0.032, 0.0, pack_rgba(248, 192, 68))
+    if tear < HEAD_TEAR {
+        let hf: f32 = 0.16 + sin_f32(ph * 2.0) * 0.06
+        draw_frustum_6(mut u, mut f, ox + cs * 0.10, by + 0.08, oz + sn * 0.10, 0.09, 0.09, ox + cs * hf, by + 0.24, oz + sn * hf, 0.075, 0.075, cs, sn, pack_rgba(72, 162, 138), true, false)
+        char_sp(mut u, mut f, ox, by, oz, cs, sn, hf + 0.02, 0.28, 0.0, 0.085, 0.085, body_c)
+        char_tube(mut u, mut f, ox, by, oz, cs, sn, hf + 0.08, 0.28, 0.0, hf + 0.18, 0.26, 0.0, 0.032, 0.0, pack_rgba(248, 192, 68))
+    }
 
     let ws_p: f32 = -1.0
     while ws_p <= 1.0 {
-        draw_wing_tri(mut u, mut f, ox, by, oz, cs, sn, ws_p, 0.06, -0.16, -0.06, 0.14, 0.20 + flap, 0.06, 0.04, -0.02 + flap * 0.75, slate_c)
+        if (ws_p < 0.0 && tear < FIRST_TEAR) || (ws_p > 0.0 && tear < SECOND_TEAR) {
+            draw_wing_tri(mut u, mut f, ox, by, oz, cs, sn, ws_p, 0.06, -0.16, -0.06, 0.14, 0.20 + flap, 0.06, 0.04, -0.02 + flap * 0.75, slate_c)
+        }
         ws_p += 2.0
     }
 }
 
 /// Cute Donut County / Untitled Goose Game low-poly dog!
 @overflow(wrap)
-pub fn draw_dog_3d(mut u: [u32], mut f: [f32], ox: f32, oy: f32, oz: f32, cs: f32, sn: f32, ph: f32, st: u32, fur_col: u32) {
+pub fn draw_dog_3d(mut u: [u32], mut f: [f32], ox: f32, oy: f32, oz: f32, cs: f32, sn: f32, ph: f32, st: u32, tear: f32, fur_col: u32) {
     let is_flee: bool = st == ES_FLEEING
-    let tear: f32 = if st == ES_PULLING { f[ST_RC_SPAG] } else { 0.0 }
     let wound_c: u32 = pack_rgba(186, 12, 24)
     let step: f32 = sin_f32(ph * 1.6) * (if is_flee { 0.22 } else { 0.12 })
     let wag: f32 = sin_f32(ph * 2.4) * 0.18
 
     let li: u32 = 0
     while li < 4 {
-        let show: bool = if li < 2 { tear < 0.26 } else if li == 2 { tear < 0.52 } else { true }
+        let show: bool = if li < 2 { tear < FIRST_TEAR } else if li == 2 { tear < SECOND_TEAR } else { true }
         if show {
             let fx_l: f32 = if li < 2 { 0.24 } else { -0.24 }
             let sx_l: f32 = if (li & 1) == 0 { -0.14 } else { 0.14 }
@@ -915,7 +918,7 @@ pub fn draw_dog_3d(mut u: [u32], mut f: [f32], ox: f32, oy: f32, oz: f32, cs: f3
     draw_frustum_6(mut u, mut f, ox + cs * 0.28, oy + 0.48, oz + sn * 0.28, 0.15, 0.15, ox + cs * 0.34, oy + 0.56, oz + sn * 0.34, 0.15, 0.15, cs, sn, pack_rgba(232, 46, 56), false, false)
     char_sp(mut u, mut f, ox, oy, oz, cs, sn, 0.40, 0.42, 0.0, 0.045, 0.045, pack_rgba(255, 214, 72))
 
-    if tear < 0.74 {
+    if tear < HEAD_TEAR {
         char_sp(mut u, mut f, ox, oy, oz, cs, sn, 0.38, 0.68, 0.0, 0.17, 0.16, fur_col)
         sym_eyes(mut u, mut f, ox + cs * 0.38, oy + 0.72, oz + sn * 0.38, cs, sn, 0.13, 0.075, 0.028, pack_rgba(28, 22, 22))
         char_tube(mut u, mut f, ox, oy, oz, cs, sn, 0.50, 0.64, 0.0, 0.70, 0.62, 0.0, 0.085, 0.0, scale_rgba(fur_col, 1.08))

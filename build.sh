@@ -15,7 +15,8 @@ RAW_BEFORE=$(wc -c < game.raw.wasm | tr -d ' ')
 echo "Pre-wasm-opt size: ${RAW_BEFORE} bytes"
 
 if [ "${USE_WASM_OPT:-1}" = "1" ] && command -v wasm-opt >/dev/null 2>&1; then
-  wasm-opt -Oz \
+  # Restructure control flow, then shrink the resulting code again.
+  wasm-opt -Oz --flatten --rereloop -Oz \
     --traps-never-happen \
     --ignore-implicit-traps \
     --converge \
@@ -31,15 +32,17 @@ if [ "${USE_WASM_OPT:-1}" = "1" ] && command -v wasm-opt >/dev/null 2>&1; then
     --enable-mutable-globals \
     --enable-multivalue \
     --enable-reference-types \
-    game.raw.wasm -o game.wasm </dev/null
-  rm -f game.raw.wasm
-else
-  mv game.raw.wasm game.wasm
+    game.raw.wasm -o game.raw.wasm </dev/null
 fi
 
-RAW_BYTES=$(wc -c < game.wasm | tr -d ' ')
+RAW_BYTES=$(wc -c < game.raw.wasm | tr -d ' ')
+if [ "${USE_WASM_OPT:-1}" = "1" ] && [ "$RAW_BYTES" -ge 100000 ]; then
+  echo "Build is ${RAW_BYTES} bytes. game.wasm must be below 100000 bytes. Check that wasm-opt is installed." >&2
+  exit 1
+fi
+mv game.raw.wasm game.wasm
 GZIP_BYTES=$(gzip -9 -n -c game.wasm | wc -c | tr -d ' ')
-RAW_KB=$(python3 -c "print(f'{${RAW_BYTES}/1024:.2f}')")
-GZIP_KB=$(python3 -c "print(f'{${GZIP_BYTES}/1024:.2f}')")
+RAW_KB=$(python3 -c "print(f'{${RAW_BYTES}/1000:.2f}')")
+GZIP_KB=$(python3 -c "print(f'{${GZIP_BYTES}/1000:.2f}')")
 echo "Final game.wasm raw size:  ${RAW_BYTES} bytes (${RAW_KB} KB)"
 echo "Final game.wasm gzip size: ${GZIP_BYTES} bytes (${GZIP_KB} KB)"
