@@ -82,7 +82,7 @@ priv fn consume_events(mut f: [f32]) {
             trigger_voice(mut f, 2.0, 74.0, 28.0, 0.58, 0.99992, 8.0)
         } else if kind == EV_SPEW_BURP {
             trigger_voice(mut f, 3.0, 180.0 + pscale * 120.0, 62.0, 0.32, 0.99955, pscale)
-        } else if kind == EV_SPEW_THUD {
+        } else if kind == EV_THUD {
             trigger_voice(mut f, 1.0, 120.0 + pscale * 60.0, 38.0, 0.22, 0.99935, 1.0)
         }
         rd += 1
@@ -117,7 +117,7 @@ priv fn lpf_a(mut a: [f32], idx: u64, target: f32, k: f32) -> f32 {
 
 @overflow(wrap)
 pub fn render_audio(mut f: [f32], out_len: u32) -> u32 {
-    if f.len() < OFF_PILE { return 0 }
+    if f.len() < AUDIO_END { return 0 }
     let n: u64 = if out_len > 1024 { 1024 } else { out_len.to_u64() }
     if f[ST_MUTED] > 0.5 {
         let i: u64 = 0
@@ -129,20 +129,22 @@ pub fn render_audio(mut f: [f32], out_len: u32) -> u32 {
     }
 
     consume_events(mut f)
-    if f.len() < OFF_PILE { return 0 }
+    if f.len() < AUDIO_END { return 0 }
 
     let phase: u32 = f[ST_PHASE].to_u32()
     let chaos: f32 = clamp_f32(f[ST_CHAOS], 0.0, 1.0)
     if phase == PHASE_TITLE {
         chaos = 0.0
-    } else if phase == PHASE_SPEW {
+    } else if phase == PHASE_WIN {
         chaos = 0.28
-    } else {
-        // Bring the rhythm guitars in during the park, even on a slow start.
-        // Reserve the last 20% (lead and peak tempo) for the growing hole.
-        chaos = lerp_f32(chaos, 1.0, min_f32(f[ST_ELAPSED] * 0.10, 0.80))
+    } else if phase == PHASE_PLAY {
+        // Play the chimes alone for the opening, even on a fast route.
+        // The next layers fade in over half a minute. Growth drives the solo.
+        chaos = smoothstep_f32(32.0, 66.0, f[ST_ELAPSED]) * (0.80 + chaos * 0.20)
     }
 
+    let gain: f32 = if phase == PHASE_IMPLODE { 1.0 - smoothstep_f32(BREAK_TIME - 0.65, BREAK_TIME, f[ST_PHASE_T]) }
+        else if phase == PHASE_BLACK { 0.0 } else if phase == PHASE_WIN { smoothstep_f32(0.0, 0.22, f[ST_PHASE_T]) } else { 1.0 }
     let radius: f32 = f[ST_RADIUS]
     let a: [f32; 36] = [0.0; 36]
     let ai_c: u64 = 0
@@ -186,7 +188,7 @@ pub fn render_audio(mut f: [f32], out_len: u32) -> u32 {
                 a[AU_LEAD_ENV] = 0.36 * w_lead
             }
             let km: u32 = if chaos < 0.35 { 0x0101 } else if chaos < 0.68 { 0x1511 } else { 0xFFFF }
-            if ((km >> s16) & 1) != 0 && (chaos > 0.12 || phase == PHASE_PLAY) {
+            if ((km >> s16) & 1) != 0 && chaos > 0.12 {
                 a[AU_KICK_ENV] = 0.25 + chaos * 0.60
                 a[AU_KICK_FREQ] = 165.0
                 a[AU_KICK_P] = 0.0
@@ -259,7 +261,7 @@ pub fn render_audio(mut f: [f32], out_len: u32) -> u32 {
             a[AU_CRASH_ENV] = a[AU_CRASH_ENV] * 0.99968
         }
 
-        if f.len() < OFF_PILE { return 0 }
+        if f.len() < AUDIO_END { return 0 }
         let vi: u64 = 0
         while vi < AU_VOICE_COUNT {
             let vb: u64 = OFF_AUDIO + AU_VOICE_BASE + vi * AU_VOICE_STRIDE
@@ -286,12 +288,12 @@ pub fn render_audio(mut f: [f32], out_len: u32) -> u32 {
 
         let dc_out: f32 = mix - a[AU_DC_X] + 0.995 * a[AU_DC_Y]
         a[AU_DC_X] = mix; a[AU_DC_Y] = dc_out
-        if f.len() < OFF_PILE { return 0 }
-        f[OFF_PCM + i] = tanh_fast(dc_out * 1.15) * 0.88
+        if f.len() < AUDIO_END { return 0 }
+        f[OFF_PCM + i] = tanh_fast(dc_out * 1.15) * (0.88 * gain)
         i += 1
     }
 
-    if f.len() < OFF_PILE { return 0 }
+    if f.len() < AUDIO_END { return 0 }
     a[AU_STEP] = step.to_f32(); a[AU_BAR] = bar.to_f32(); a[AU_RNG] = std.f32.from_bits(rng_s)
     let ai_w: u64 = 0
     while ai_w < 36 { f[OFF_AUDIO + ai_w] = a[ai_w]; ai_w += 1 }

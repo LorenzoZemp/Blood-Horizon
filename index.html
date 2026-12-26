@@ -127,13 +127,13 @@
     const OFF_PCM = 1280;
     const OFF_FB = 518_400;
     const STATE_LEN = 256;
-    const ST_PHASE = 20, ST_FPS = 53, ST_TOUCH_UI = 59;
-    const PHASE_TITLE = 0, PHASE_PLAY = 1, PHASE_SPEW = 3;
+    const ST_PHASE = 20, ST_PHASE_T = 35, ST_MUTED = 41, ST_FPS = 53, ST_TOUCH_UI = 59;
+    const PHASE_TITLE = 0, PHASE_PLAY = 1, PHASE_BLACK = 4, PHASE_WIN = 5;
     const AUDIO_CHUNK = 1024;
 
     const IN_LEFT = 1, IN_RIGHT = 2, IN_UP = 4, IN_DOWN = 8;
-    const IN_START = 16, IN_RESTART = 32, IN_MUTE = 64, IN_QA_GROW = 128;
-    const IN_TELEMETRY = 256, IN_QA_WARP = 512;
+    const IN_START = 16, IN_MUTE = 64, IN_QA_GROW = 128;
+    const IN_TELEMETRY = 256, IN_QA_WARP = 512, IN_SPLASH = 1024, IN_HOLD = 2048;
 
     const canvas = document.getElementById('c');
     const ctx = canvas.getContext('2d', { alpha: false });
@@ -205,16 +205,22 @@
     let pendingTelem = false, pendingQaGrow = 0, pendingQaWarp = false;
     let phase = PHASE_TITLE;
     let movePointer = null, dragX = 0, dragY = 0;
+    const splashes = [], fingers = new Map();
+    let replayPointer = null, fingerIndex = 0;
     let frameId, last = performance.now();
 
+    const canSteer = () => phase === PHASE_PLAY;
+    const canPause = () => phase > PHASE_TITLE && phase < PHASE_WIN;
     const handleActionStart = () => {
       ensureAudio();
       if (phase === PHASE_TITLE) pendingStart = true;
-      else if (phase === PHASE_SPEW) pendingRestart = true;
     };
 
     const endDrag = () => {
       movePointer = null;
+      replayPointer = null;
+      fingers.clear();
+      splashes.length = 0;
       dragX = dragY = 0;
       thumb.style.transform = '';
     };
@@ -225,12 +231,15 @@
       pendingQaGrow = 0;
     };
     const updateControls = () => {
-      controls.hidden = !paused && (!touchUI || phase !== PHASE_PLAY);
+      controls.hidden = !paused && (!touchUI || !canPause() || phase === PHASE_BLACK);
+      canvas.style.backgroundColor = phase >= PHASE_BLACK ? '#000' : '';
+      canvas.style.cursor = phase === PHASE_BLACK && !paused ? 'none' : '';
+      joystick.style.visibility = canSteer() ? '' : 'hidden';
       controls.classList.toggle('paused', paused);
       pauseButton.setAttribute('aria-label', paused ? 'Resume game' : 'Pause game');
     };
     const setPaused = (value) => {
-      if (phase !== PHASE_PLAY || paused === value) return;
+      if (!canPause() || paused === value) return;
       paused = value;
       clearInput();
       updateControls();
@@ -256,7 +265,7 @@
 
     window.addEventListener('keydown', (ev) => {
       const k = ev.key.toLowerCase();
-      if (phase === PHASE_PLAY && (k === 'p' || k === 'escape')) {
+      if (canPause() && (k === 'p' || k === 'escape')) {
         ev.preventDefault();
         if (!ev.repeat) setPaused(!paused);
         return;
@@ -282,16 +291,31 @@
       else if (k === 's' || k === 'arrowdown') keys &= ~IN_DOWN;
     });
 
+    // Convert CSS pixels to game pixels, excluding both kinds of letterboxing.
+    const pointInGame = (ev) => {
+      const rect = canvas.getBoundingClientRect();
+      const scale = Math.min(rect.width / FB_W, rect.height / FB_H);
+      return [FB_W / 2 + (ev.clientX - rect.left - rect.width / 2) / scale,
+              FB_H / 2 + (ev.clientY - rect.top - rect.height / 2) / scale];
+    };
+    // Match the rounded 180 x 42 replay button in draw_hud.
+    const onReplay = ([x,y]) => memF32(pState, STATE_LEN)[ST_PHASE_T] > 1.8 &&
+      Math.hypot(Math.max(0, Math.abs(x - 480) - 69), y - 499) <= 21;
     const updateDrag = (ev) => {
+      if (fingers.has(ev.pointerId)) {
+        fingers.set(ev.pointerId, pointInGame(ev));
+        return;
+      }
       if (ev.pointerId !== movePointer) return;
+      if (ev.currentTarget === canvas) {
+        const [px, py] = pointInGame(ev);
+        dragX = Math.max(-1, Math.min(1, (px / FB_W - 0.5) * 2.4));
+        dragY = Math.max(-1, Math.min(1, (py / FB_H - 0.5) * 2.4));
+        return;
+      }
       const rect = ev.currentTarget.getBoundingClientRect();
       const x = ev.clientX - rect.left - rect.width / 2;
       const y = ev.clientY - rect.top - rect.height / 2;
-      if (ev.currentTarget === canvas) {
-        dragX = Math.max(-1, Math.min(1, x * 2.4 / rect.width));
-        dragY = Math.max(-1, Math.min(1, y * 2.4 / rect.height));
-        return;
-      }
 
       // Clamp to the ring and map the travel outside the dead zone to 0..1.
       const radius = (joystick.clientWidth - thumb.offsetWidth) / 2;
@@ -308,7 +332,20 @@
       surface.addEventListener('pointerdown', (ev) => {
         if (paused || movePointer !== null || ev.button !== 0) return;
         handleActionStart();
-        if (ev.pointerType === 'touch' && phase !== PHASE_PLAY) return;
+        if (phase === PHASE_WIN && surface === canvas) {
+          const point = pointInGame(ev);
+          const [x,y] = point;
+          if (x < 0 || x >= FB_W || y < 0 || y >= FB_H) return;
+          surface.setPointerCapture(ev.pointerId);
+          if (onReplay(point)) replayPointer = ev.pointerId;
+          else {
+            // Preserve quick taps even if pointerup arrives before the frame.
+            if (splashes.length < 16) splashes.push(point);
+            fingers.set(ev.pointerId, point);
+          }
+          return;
+        }
+        if (!canSteer() && phase !== PHASE_TITLE) return;
         movePointer = ev.pointerId;
         surface.setPointerCapture(movePointer);
         updateDrag(ev);
@@ -316,6 +353,11 @@
       surface.addEventListener('pointermove', updateDrag);
       for (const event of ['pointerup', 'pointercancel', 'lostpointercapture']) {
         surface.addEventListener(event, (ev) => {
+          fingers.delete(ev.pointerId);
+          if (ev.pointerId === replayPointer) {
+            if (event === 'pointerup' && onReplay(pointInGame(ev))) pendingRestart = true;
+            replayPointer = null;
+          }
           if (ev.pointerId === movePointer) endDrag();
         });
       }
@@ -330,11 +372,22 @@
 
       if (pendingRestart) {
         pendingRestart = false;
+        endDrag();
+        const muted = memF32(pState, STATE_LEN)[ST_MUTED];
         initGame();
-        memF32(pState, STATE_LEN)[ST_PHASE] = PHASE_PLAY;
+        const state = memF32(pState, STATE_LEN);
+        state[ST_MUTED] = muted;
+        state[ST_PHASE] = PHASE_PLAY;
       }
 
-      let mask = keys;
+      let mask = keys, dx = dragX, dy = dragY;
+      if (splashes.length) {
+        mask |= IN_SPLASH;
+        [dx,dy] = splashes.shift();
+      } else if (fingers.size) {
+        mask |= IN_HOLD;
+        [dx,dy] = Array.from(fingers.values())[fingerIndex++ % fingers.size];
+      }
       if (pendingStart) { mask |= IN_START; pendingStart = false; }
       if (pendingMute) { mask |= IN_MUTE; pendingMute = false; }
       if (pendingTelem) { mask |= IN_TELEMETRY; pendingTelem = false; }
@@ -343,10 +396,10 @@
 
       const state = memF32(pState, STATE_LEN);
       state[ST_FPS] = fpsSmooth;
-      e.bh_tick(pF, F_MEM_LEN, pU, U_MEM_LEN, mask, dragX, dragY, dt);
+      e.bh_tick(pF, F_MEM_LEN, pU, U_MEM_LEN, mask, dx, dy, dt);
       if (phase !== state[ST_PHASE]) {
         phase = state[ST_PHASE];
-        if (phase !== PHASE_PLAY) endDrag();
+        if (!canSteer()) endDrag();
         updateControls();
       }
       ctx.putImageData(getImgData(), 0, 0);

@@ -1,0 +1,222 @@
+namespace blood_horizon
+
+const PILE_COLORS: [u8; 9] = [255, 212, 86, 112, 206, 255, 92, 198, 96]
+
+@overflow(wrap)
+pub fn render_spew(f: [f32], mut u: [u32]) {
+    if f.len() < F_MEM_LEN || u.len() < U_MEM_LEN { return }
+    let black: u32 = pack_rgba(0, 0, 0)
+    let i: u64 = 0
+    while i < FB_PIXELS { u[OFF_FB + i] = black; i += 1 }
+    let x: u64 = 0
+    while x < FB_W {
+        let h: i32 = f[OFF_PILE + x].to_i32()
+        if h > 0 {
+            let y0: i32 = max_f32(0.0, (FB_H.to_i32() - h).to_f32()).to_i32()
+            let py: i32 = y0
+            while py < FB_H.to_i32() {
+                let d: u32 = (py - y0).to_u32()
+                let hv: u32 = hash_u32(x.to_u32() * 73 + py.to_u32() * 197)
+                let h7: u64 = (hv & 7).to_u64()
+                u[OFF_FB + py.to_u64() * FB_W + x] = if d < 4 { pack_rgba(255, 212, 218) } else if h7 < 3 { rgb_at(PILE_COLORS, h7) } else { pack_rgba(148 + (hv & 47), 10 + (hv & 15), 22 + (hv & 15)) }
+                py += 1
+            }
+        }
+        x += 1
+    }
+    let pi: u64 = 0
+    while pi < f[ST_ACTIVE_PTS].to_u64() {
+        let mk: u32 = meta_kind(u[OFF_PMETA + pi])
+        if mk == PK_SPEW_BLOOD || mk == PK_SPEW_ITEM {
+            let px: i32 = f[OFF_PX + pi].to_i32()
+            let py: i32 = f[OFF_PY + pi].to_i32()
+            if px >= 1 && px < 957 && py >= 1 && py < 537 {
+                let col: u32 = u[OFF_PCOL + pi]
+                let off: u64 = OFF_FB + py.to_u64() * FB_W + px.to_u64()
+                if mk == PK_SPEW_ITEM {
+                    let r_i: u64 = 0
+                    while r_i < 2 {
+                        let c_i: u64 = 0
+                        while c_i < 3 { u[off + r_i * FB_W + c_i] = col; c_i += 1 }
+                        r_i += 1
+                    }
+                } else {
+                    u[off] = col
+                }
+            }
+        }
+        pi += 1
+    }
+    let st_t: f32 = f[ST_PHASE_T]
+    if st_t > 2.6 {
+        let ey: i32 = f[ST_EARTH_Y].to_i32()
+        let sy0: i32 = ey - 40; if sy0 < 0 { sy0 = 0 }
+        let sy1: i32 = ey + 40; if sy1 > 539 { sy1 = 539 }
+        let sy: i32 = sy0
+        while sy <= sy1 {
+            let dy: i32 = sy - ey
+            let row: u64 = OFF_FB + sy.to_u64() * FB_W
+            let sx: i32 = 440
+            while sx <= 520 {
+                let dx: i32 = sx - 480
+                let d2: i32 = dx * dx + dy * dy
+                if d2 <= 1600 {
+                    let nz: f32 = sqrt_f32((1600 - d2).to_f32()) * 0.025
+                    let n: f32 = sin_f32(dx.to_f32() * 0.16 + st_t * 1.4) * cos_f32(dy.to_f32() * 0.14)
+                    u[row + sx.to_u64()] = scale_rgba(if n > 0.12 { pack_rgba(72, 198, 96) } else { pack_rgba(44, 138, 245) }, 0.35 + nz * 0.85)
+                }
+                sx += 1
+            }
+            sy += 1
+        }
+    }
+    let pulse: f32 = 34.0 + sin_f32(st_t * 12.0) * 4.5
+    let r_out: i32 = (pulse + 20.0).to_i32()
+    let by0: i32 = 60 - r_out; if by0 < 0 { by0 = 0 }
+    let by1: i32 = 60 + r_out; if by1 > 539 { by1 = 539 }
+    let bx0: i32 = 480 - r_out; if bx0 < 0 { bx0 = 0 }
+    let bx1: i32 = 480 + r_out; if bx1 > 959 { bx1 = 959 }
+    let sy2: i32 = by0
+    while sy2 <= by1 {
+        let fy: f32 = (sy2 - 60).to_f32() * 1.12
+        let row2: u64 = OFF_FB + sy2.to_u64() * FB_W
+        let sx2: i32 = bx0
+        while sx2 <= bx1 {
+            let fx: f32 = (sx2 - 480).to_f32()
+            let d: f32 = sqrt_f32(fx * fx + fy * fy)
+            let ang: f32 = atan2_f32(fy, fx)
+            let rim: f32 = pulse * (1.0 + 0.06 * sin_f32(ang * 3.0 - st_t * 7.0) + 0.035 * cos_f32(ang * 5.0 + st_t * 11.0))
+            let idx: u64 = row2 + sx2.to_u64()
+            if d < rim {
+                u[idx] = pack_rgba(3, 1, 5)
+            } else if d < rim + 14.0 {
+                let t: f32 = (d - rim) / 14.0
+                let flare: f32 = 0.55 + 0.45 * sin_f32(ang * 3.0 - st_t * 8.0 - t * 6.0)
+                u[idx] = add_glow_rgba(u[idx], lerp_rgba(pack_rgba(255, 244, 180), pack_rgba(255, 32, 52), t), (1.0 - t * 0.72) * flare)
+            }
+            sx2 += 1
+        }
+        sy2 += 1
+    }
+}
+
+// Results reuse the city's particle arrays. Only [0, ST_ACTIVE_PTS) is live.
+// A piece joins the pile once, then its slot is recycled for the next spray.
+@overflow(wrap)
+pub fn step_spew(mut f: [f32], mut u: [u32], mask: u32, x: f32, y: f32, dt: f32) {
+    if f.len() < F_MEM_LEN || u.len() < U_MEM_LEN { return }
+    let t: f32 = f[ST_PHASE_T]
+    let tap: bool = (mask & IN_SPLASH) != 0
+    let held: bool = (mask & IN_HOLD) != 0
+    let rate: f32 = if t < 6.0 { 5200.0 } else if t < 11.0 { 2600.0 } else { 680.0 }
+    let amount: f32 = f[ST_SPEW_ACCUM] + rate * dt
+    let count: u64 = amount.to_u64()
+    f[ST_SPEW_ACCUM] = amount - count.to_f32()
+    let active: u64 = f[ST_ACTIVE_PTS].to_u64()
+    let log_len: u64 = clamp_f32(f[ST_EATEN] - 1.0, 1.0, SWALLOW_LOG_MAX.to_f32()).to_u64()
+    if tap || (t < 10.0 && state_rand(mut f) < dt * 6.0) {
+        push_audio_event(mut f, EV_SPEW_BURP, state_rand_range(mut f, 0.5, 1.5), 0.7, 0.0)
+    }
+
+    // Scoop some of the settled debris back into the air. Even on an empty
+    // patch a quick tap gives a small burst at the exact point of contact.
+    let burst: f32 = if tap { 54.0 } else { 0.0 }
+    if tap || held {
+        let col: u64 = max_f32(0.0, x - 70.0).to_u64()
+        while col < FB_W && col.to_f32() < x + 70.0 {
+            let h: f32 = f[OFF_PILE + col]
+            let k: f32 = max_f32(0.0, 1.0 - abs_f32(x - col.to_f32()) / 70.0)
+            let dig: f32 = min_f32(h, k * smoothstep_f32(458.0 - h, 535.0 - h, y) * (if tap { 40.0 } else { 76.0 * dt }))
+            f[OFF_PILE + col] = h - dig
+            burst += dig * 0.22
+            col += 1
+        }
+    }
+    let limit: u64 = active + count + burst.to_u64()
+    let stream_end: u64 = active + count
+    while active < limit && active < 16384 {
+        let r: f32 = state_rand(mut f)
+        let spread: f32 = state_rand_range(mut f, -1.0, 1.0)
+        let speed: f32 = state_rand(mut f)
+        let drop: f32 = state_rand(mut f)
+        let blood: bool = r < 0.45
+        if active < stream_end {
+            f[OFF_PX + active] = 480.0 + spread * 34.0
+            f[OFF_PY + active] = 62.0 + r * 16.0
+            f[OFF_VX + active] = spread * (70.0 + speed * 340.0)
+            f[OFF_VY + active] = 80.0 + drop * 280.0
+        } else {
+            let bx: f32 = clamp_f32(x + spread * 34.0, 2.0, 957.0)
+            f[OFF_PX + active] = bx
+            f[OFF_PY + active] = min_f32(y - drop * 18.0, 535.0 - f[OFF_PILE + bx.to_u64()])
+            f[OFF_VX + active] = spread * (120.0 + 270.0 * speed)
+            f[OFF_VY + active] = -110.0 - drop * 380.0
+        }
+        u[OFF_PMETA + active] = if blood { PK_SPEW_BLOOD } else { PK_SPEW_ITEM }
+        u[OFF_PCOL + active] = if blood {
+            if r > 0.34 { pack_rgba(255, 224, 228) } else if r > 0.16 { pack_rgba(218, 12, 24) } else { pack_rgba(122, 4, 14) }
+        } else { u[OFF_LOG + (speed * log_len.to_f32()).to_u64()] | 0xFF00_0000 }
+        active += 1
+    }
+
+    let i: u64 = 0
+    while i < active {
+        let px: f32 = f[OFF_PX + i]
+        let py: f32 = f[OFF_PY + i]
+        let vx: f32 = f[OFF_VX + i]
+        let vy: f32 = f[OFF_VY + i] + 560.0 * dt
+        if (tap || held) && i < stream_end {
+            let dx: f32 = px - x; let dy: f32 = py - y
+            let r2: f32 = dx * dx + dy * dy
+            if r2 < 22500.0 {
+                let d: f32 = sqrt_f32(r2)
+                let strength: f32 = (1.0 - d / 150.0) * (if tap { 930.0 } else { dt * 4100.0 })
+                let kick: f32 = strength / max_f32(d, 6.0)
+                vx = clamp_f32(vx + dx * kick, -940.0, 940.0)
+                vy = clamp_f32(vy + dy * kick - strength * 0.46, -850.0, 940.0)
+            }
+        }
+        px += vx * dt; py += vy * dt
+        if px < 2.0 { px = 2.0; vx *= -0.52 }
+        if px > 957.0 { px = 957.0; vx *= -0.52 }
+        if py < 2.0 { py = 2.0; vy *= -0.5 }
+        let pile: u64 = OFF_PILE + px.to_u64()
+        if py >= 539.0 - f[pile] {
+            let h: f32 = if u[OFF_PMETA + i] == PK_SPEW_ITEM { 2.35 } else { 0.8 }
+            f[pile] = min_f32(234.0, f[pile] + h)
+            active -= 1
+            f[OFF_PX + i] = f[OFF_PX + active]; f[OFF_PY + i] = f[OFF_PY + active]
+            f[OFF_VX + i] = f[OFF_VX + active]; f[OFF_VY + i] = f[OFF_VY + active]
+            u[OFF_PMETA + i] = u[OFF_PMETA + active]; u[OFF_PCOL + i] = u[OFF_PCOL + active]
+        } else {
+            f[OFF_PX + i] = px; f[OFF_PY + i] = py
+            f[OFF_VX + i] = vx; f[OFF_VY + i] = vy
+            i += 1
+        }
+    }
+    f[ST_ACTIVE_PTS] = active.to_f32()
+
+    // Let steep banks slide into nearby gaps without creating extra mass.
+    for j in 1..FB_W {
+        let left: u64 = OFF_PILE + j - 1
+        let diff: f32 = f[left] - f[left + 1]
+        let slide: f32 = (diff - clamp_f32(diff, -0.92, 0.92)) * 0.42
+        f[left] -= slide; f[left + 1] += slide
+    }
+    if t > 2.6 {
+        let ey: f32 = f[ST_EARTH_Y]
+        let vy: f32 = f[ST_EARTH_VY] + 320.0 * dt
+        if tap && abs_f32(x - 480.0) < 56.0 && abs_f32(y - ey) < 56.0 { vy = -460.0 }
+        ey += vy * dt
+        let floor_y: f32 = 500.0 - f[OFF_PILE + FB_W / 2]
+        if ey > floor_y {
+            ey = floor_y
+            if vy > 24.0 {
+                vy *= -0.42
+                push_audio_event(mut f, EV_THUD, 0.5, 0.85, 10.0)
+            } else { vy = 0.0 }
+        }
+        if ey < 42.0 { ey = 42.0; vy *= -0.46 }
+        f[ST_EARTH_Y] = ey; f[ST_EARTH_VY] = vy
+    }
+}

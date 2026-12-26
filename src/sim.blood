@@ -366,30 +366,21 @@ priv fn check_tier_up(mut f: [f32]) {
         f[ST_SHAKE_MAG] = max_f32(f[ST_SHAKE_MAG], 2.0)
         push_audio_event(mut f, EV_TIER_UP, 1.0, 0.9, new_tier.to_f32())
     }
-    if r >= R_CORE_UNLOCK && f[ST_BANNER_KIND] < 6.0 {
-        f[ST_BANNER_KIND] = 6.0
-        f[ST_BANNER_TIMER] = 3.0
-        trigger_destruction_slowmo(mut f, 0.22, 0.30, 0.65, 0.70)
-        f[ST_SHAKE_MAG] = max_f32(f[ST_SHAKE_MAG], 2.6)
-        push_audio_event(mut f, EV_TIER_UP, 0.7, 1.0, 10.0)
-    }
-    let c: f32 = clamp_f32((r - R_START) / (R_CORE_UNLOCK - R_START), 0.0, 1.0)
+    let c: f32 = clamp_f32((r - R_START) / (R_SWEEP - R_START), 0.0, 1.0)
     f[ST_CHAOS] = max_f32(f[ST_CHAOS], c)
 }
 
 @overflow(wrap)
-priv fn record_swallow(mut f: [f32], mut u: [u32], kind: u32, col: u32, orad: f32, growth_k: f32, obj_ev_kind: f32) {
-    if f.len() < 256 || u.len() < OFF_PCOL { return }
-    let li: u64 = f[ST_SWALLOW_HEAD].to_u64()
-    u[OFF_LOG + (li % SWALLOW_LOG_MAX)] = (kind & 0xFF) | ((col & 0x00FF_FFFF) << 8)
-    f[ST_SWALLOW_HEAD] = (li + 1).to_f32()
-
+priv fn record_swallow(mut f: [f32], mut u: [u32], color: u32, orad: f32, growth_k: f32, obj_ev_kind: f32) {
+    if f.len() < 256 { return }
     let tr: f32 = f[ST_TARGET_RADIUS]
-    // Aim for 16 m after a minute and the core after ~140 s. Adjust the area
-    // gained per swallow to smooth out differences in route density.
-    let expected_s: f32 = 60.0 * (sqrt_f32(sqrt_f32(tr)) - 1.0)
-    let pace: f32 = clamp_f32(1.0 + (f[ST_ELAPSED] - expected_s) * 0.06, 0.25, 4.0)
-    f[ST_TARGET_RADIUS] = min_f32(sqrt_f32(tr * tr + orad * orad * growth_k * pace), 220.0)
+    let area: f32 = orad * orad * growth_k
+    f[ST_MASS] += area
+    // The curve reaches 100 m at 262 s. A quick route can beat it,
+    // while a slower one earns extra growth on the next swallow.
+    let expected_s: f32 = 121.0 * (sqrt_f32(sqrt_f32(tr)) - 1.0)
+    let pace: f32 = clamp_f32(1.0 + (f[ST_ELAPSED] - expected_s) * 0.08, 0.08, 8.0)
+    f[ST_TARGET_RADIUS] = min_f32(R_SWEEP, sqrt_f32(tr * tr + area * pace))
     f[ST_GULP_V] = f[ST_GULP_V] + 5.2 + min_f32(orad * 0.45, 4.5)
     f[ST_GULP] = clamp_f32(f[ST_GULP] + 0.22, 0.0, 1.35)
 
@@ -428,7 +419,7 @@ priv fn record_swallow(mut f: [f32], mut u: [u32], kind: u32, col: u32, orad: f3
     }
     if mult > f[ST_MAX_MULT] { f[ST_MAX_MULT] = mult }
     f[ST_SCORE] = f[ST_SCORE] + (10.0 + orad * orad * 16.0) * mult
-    f[ST_EATEN] = f[ST_EATEN] + 1.0
+    log_item(mut f, mut u, color)
     f[ST_SHAKE_MAG] = max_f32(f[ST_SHAKE_MAG], clamp_f32(0.18 + orad * 0.15, 0.18, 3.2))
     let pitch: f32 = clamp_f32(1.45 / (1.0 + orad * 0.18), 0.28, 1.85)
     push_audio_event(mut f, EV_SWALLOW, pitch, clamp_f32(0.32 + orad * 0.04, 0.32, 0.95), obj_ev_kind)
@@ -482,74 +473,7 @@ priv fn step_blood_grid(mut f: [f32], dt: f32) {
     }
 }
 
-@overflow(wrap)
-priv fn step_spew_init(mut f: [f32], mut u: [u32]) {
-    if f.len() < OFF_CHUNK || u.len() < U_MEM_LEN { return }
-    f[ST_PHASE] = PHASE_SPEW.to_f32()
-    f[ST_SPEW_T] = 0.0
-    f[ST_SPEW_CURSOR] = 0.0
-    f[ST_SPEW_ACCUM] = 0.0
-    f[ST_EARTH_DROPPED] = 0.0
-    f[ST_EARTH_Y] = 68.0
-    f[ST_EARTH_VY] = 0.0
-    let bx: u64 = 0
-    while bx < PILE_BINS {
-        f[OFF_PILE + bx] = 0.0
-        bx += 1
-    }
-    let i: u64 = 0
-    while i < 95000 {
-        u[OFF_PMETA + i] = 0
-        i += 1
-    }
-}
-
-@overflow(wrap)
-priv fn spawn_spew_batch(mut f: [f32], mut u: [u32], dt: f32) {
-    if f.len() < F_MEM_LEN || u.len() < U_MEM_LEN { return }
-    let spew_t: f32 = f[ST_SPEW_T]
-    let rate: f32 = if spew_t < 6.0 { 5200.0 } else if spew_t < 11.0 { 2600.0 } else { 480.0 }
-    let acc: f32 = f[ST_SPEW_ACCUM] + rate * dt
-    let n: u64 = acc.to_u64()
-    f[ST_SPEW_ACCUM] = acc - n.to_f32()
-    let log_total: u64 = max_f32(1.0, f[ST_SWALLOW_HEAD]).to_u64()
-    let cur: u64 = f[ST_SPEW_CURSOR].to_u64()
-    let log_cap: u64 = max_f32(1.0, min_f32(log_total.to_f32(), SWALLOW_LOG_MAX.to_f32())).to_u64()
-    if log_cap == 0 { log_cap = 1 }
-    if n > 0 && state_rand(mut f) < 0.14 && spew_t < 10.0 {
-        push_audio_event(mut f, EV_SPEW_BURP, state_rand_range(mut f, 0.5, 1.5), 0.7, 0.0)
-    }
-    if f.len() < F_MEM_LEN || u.len() < U_MEM_LEN { return }
-    let i: u64 = 0
-    while i < n {
-        let slot: u64 = cur % 90000
-        cur += 1
-        let r1: f32 = state_rand(mut f); let r2: f32 = state_rand(mut f); let r3: f32 = state_rand(mut f)
-        let r4: f32 = state_rand(mut f); let r5: f32 = state_rand(mut f)
-        if f.len() < F_MEM_LEN || u.len() < U_MEM_LEN { break }
-        let is_blood: bool = r1 < 0.45
-        let spread: f32 = -1.0 + r2 * 2.0
-        f[OFF_PX + slot] = (FB_W.to_f32() * 0.5) + spread * 34.0
-        f[OFF_PY + slot] = 68.0 + (-6.0 + r3 * 16.0)
-        f[OFF_PZ + slot] = 0.0
-        f[OFF_VX + slot] = spread * (70.0 + r4 * 340.0)
-        f[OFF_VY + slot] = 80.0 + r5 * 280.0
-        f[OFF_VZ + slot] = 0.0
-        if is_blood {
-            let tone: f32 = state_rand(mut f)
-            u[OFF_PCOL + slot] = if tone > 0.75 { pack_rgba(255, 224, 228) } else if tone > 0.35 { pack_rgba(218, 12, 24) } else { pack_rgba(122, 4, 14) }
-            u[OFF_PMETA + slot] = pack_meta(PK_SPEW_BLOOD, 0, 255, PF_ORGANIC)
-        } else {
-            let entry: u32 = u[OFF_LOG + ((cur % log_cap) % SWALLOW_LOG_MAX)]
-            u[OFF_PCOL + slot] = 0xFF00_0000 | (entry >> 8)
-            u[OFF_PMETA + slot] = pack_meta(PK_SPEW_ITEM, entry & 0xFF, 255, PF_NONE)
-        }
-        i += 1
-    }
-    if f.len() >= 256 { f[ST_SPEW_CURSOR] = cur.to_f32() }
-}
-
-const QA_W: [i16; 10] = [88, 88, 132, 104, 572, 528, 748, 0, 0, 15]
+const QA_W: [i16; 10] = [88, 88, 132, 104, 484, 440, 748, 0, 0, 15]
 
 // Vehicle tear chunks in 0.06 units (fits i8!): (oy_off, pd, pt, vd, vt, vy, sx, sy, sz)
 // 0: bumper (0.24), 1..5: roof/doorL/glass/doorR/driver (0.48), 6: hood (0.72)
@@ -605,8 +529,7 @@ priv fn step_crowd_steer(mut f: [f32], b: u64, ox: f32, oz: f32, ph: f32, want_x
         let (nx2, nz2, _, _, _) = push_out_circle(clamp_f32(nx, -34.0, 34.0), clamp_f32(nz, -34.0, 34.0), 0.5, hx, hz, 3.6)
         nx = nx2; nz = nz2
     } else if mode == 2 {
-        if nx > 356.0 { nx = -356.0 } else if nx < -356.0 { nx = 356.0 }
-        if nz > 356.0 { nz = -356.0 } else if nz < -356.0 { nz = 356.0 }
+        if nx * nx + nz * nz > CITY_R * CITY_R { nx = -nx * 0.98; nz = -nz * 0.98 }
     }
     let (rx_p, rz_p) = resolve_crowd_obstacles(nx, nz, agent_r, f, grid)
     if f.len() < F_MEM_LEN { return }
@@ -635,6 +558,11 @@ pub fn step_sim(
         f[ST_SHOW_TELEM] = if f[ST_SHOW_TELEM] > 0.5 { 0.0 } else { 1.0 }
     }
 
+    if phase >= PHASE_SWEEP {
+        step_finale(mut f, mut u, input_mask, move_dx, move_dy, dt)
+        return
+    }
+
     let bl_cnt: u64 = f[ST_BLDG_COUNT].to_u64()
     if bl_cnt > MAX_BUILDINGS { bl_cnt = MAX_BUILDINGS }
     let pr_cnt: u64 = f[ST_PROP_COUNT].to_u64()
@@ -645,7 +573,7 @@ pub fn step_sim(
     if cr_cnt > MAX_CROWD { cr_cnt = MAX_CROWD }
 
     // Keep vehicles rolling smoothly with safe inter-vehicle spacing (zero car-on-car clipping!)
-    if phase == PHASE_TITLE || phase == PHASE_PLAY {
+    if phase <= PHASE_PLAY {
         let hx_r: f32 = f[ST_HX]
         let hz_r: f32 = f[ST_HZ]
         let hr_r: f32 = f[ST_RADIUS]
@@ -707,7 +635,8 @@ pub fn step_sim(
                     }
                 }
                 let nv: f32 = (if axis == 0 { vx } else { vz }) + dir * spd * sdt_v
-                if nv > 362.0 { nv = -362.0 } else if nv < -362.0 { nv = 362.0 }
+                let end: f32 = lane_limit(f[b + VF_LANE])
+                if nv > end { nv = -end } else if nv < -end { nv = end }
                 f[b + (if axis == 0 { VF_X } else { VF_Z })] = nv
                 f[b + VF_ROT] = if axis == 0 { if dir > 0.0 { 0.0 } else { PI } } else if dir > 0.0 { HALF_PI } else { -HALF_PI }
             }
@@ -716,9 +645,7 @@ pub fn step_sim(
     }
 
     let grid: [i32; 6400] = [0; 6400]
-    if phase == PHASE_TITLE || phase == PHASE_PLAY {
-        build_obstacle_grid(mut grid, f, bl_cnt, vh_cnt, pr_cnt)
-    }
+    build_obstacle_grid(mut grid, f, bl_cnt, vh_cnt, pr_cnt)
 
     if phase == PHASE_TITLE {
         f[ST_ELAPSED] = f[ST_ELAPSED] + dt
@@ -754,80 +681,8 @@ pub fn step_sim(
         return
     }
 
-    if phase == PHASE_IMPLODE {
-        let it: f32 = f[ST_IMPLODE_T] + dt
-        f[ST_IMPLODE_T] = it
-        f[ST_SHAKE_MAG] = 5.0 * (1.0 - it * 0.35)
-        if it >= 1.15 {
-            step_spew_init(mut f, mut u)
-        }
-        return
-    }
-
-    if phase == PHASE_SPEW {
-        let st: f32 = f[ST_SPEW_T] + dt
-        f[ST_SPEW_T] = st
-        spawn_spew_batch(mut f, mut u, dt)
-        if f.len() < F_MEM_LEN || u.len() < U_MEM_LEN { return }
-        if st > 2.6 {
-            f[ST_EARTH_DROPPED] = 1.0
-            let ey: f32 = f[ST_EARTH_Y]
-            let evy: f32 = f[ST_EARTH_VY] + 320.0 * dt
-            ey += evy * dt
-            let floor_y: f32 = FB_H.to_f32() - f[OFF_PILE + FB_W / 2] - 40.0
-            if ey > floor_y {
-                ey = floor_y
-                if evy > 24.0 {
-                    evy = -evy * 0.42
-                    push_audio_event(mut f, EV_SPEW_THUD, 0.5, 0.85, 10.0)
-                } else { evy = 0.0 }
-            }
-            if f.len() < 256 { return }
-            f[ST_EARTH_Y] = ey
-            f[ST_EARTH_VY] = evy
-        }
-        if f.len() < F_MEM_LEN || u.len() < U_MEM_LEN { return }
-        let i: u64 = 0
-        while i < 90000 {
-            if f.len() < F_MEM_LEN || u.len() < U_MEM_LEN { break }
-            let mk: u32 = meta_kind(u[OFF_PMETA + i])
-            if mk == PK_SPEW_BLOOD || mk == PK_SPEW_ITEM {
-                let px: f32 = f[OFF_PX + i]
-                let py: f32 = f[OFF_PY + i]
-                let vx: f32 = f[OFF_VX + i]
-                let vy: f32 = f[OFF_VY + i] + 560.0 * dt
-                px += vx * dt
-                py += vy * dt
-                if px < 2.0 { px = 2.0; vx = -vx * 0.5 }
-                else if px > (FB_W.to_f32() - 3.0) { px = FB_W.to_f32() - 3.0; vx = -vx * 0.5 }
-                let bx: u64 = clamp_f32(px, 0.0, (FB_W - 1).to_f32()).to_u64()
-                if bx >= FB_W { bx = FB_W - 1 }
-                let floor_y: f32 = FB_H.to_f32() - 1.0 - f[OFF_PILE + bx]
-                if py >= floor_y {
-                    py = floor_y
-                    f[OFF_VX + i] = 0.0
-                    f[OFF_VY + i] = 0.0
-                    f[OFF_PX + i] = px
-                    f[OFF_PY + i] = py
-                    u[OFF_PMETA + i] = set_meta_life(u[OFF_PMETA + i], 0)
-                    let add_h: f32 = if mk == PK_SPEW_ITEM { 0.42 } else { 0.16 }
-                    f[OFF_PILE + bx] = min_f32(f[OFF_PILE + bx] + add_h, FB_H.to_f32() - 88.0)
-                    if bx > 1 { f[OFF_PILE + bx - 1] = max_f32(f[OFF_PILE + bx - 1], f[OFF_PILE + bx] - 1.4) }
-                    if bx < PILE_BINS - 2 { f[OFF_PILE + bx + 1] = max_f32(f[OFF_PILE + bx + 1], f[OFF_PILE + bx] - 1.4) }
-                } else {
-                    f[OFF_PX + i] = px
-                    f[OFF_PY + i] = py
-                    f[OFF_VX + i] = vx
-                    f[OFF_VY + i] = vy
-                }
-            }
-            i += 1
-        }
-        return
-    }
-
-    // --- PHASE_PLAY ---
-    f[ST_ELAPSED] = f[ST_ELAPSED] + dt
+    // --- Active play ---
+    f[ST_ELAPSED] += dt
     let elapsed: f32 = f[ST_ELAPSED]
     let time_scale: f32 = step_timeline_clock(mut f, dt)
     let sdt: f32 = dt * time_scale
@@ -851,8 +706,16 @@ pub fn step_sim(
     f[ST_GULP] = clamp_f32(f[ST_GULP], -0.15, 1.45)
     f[ST_SHAKE_MAG] = max_f32(0.0, f[ST_SHAKE_MAG] - dt * 4.2)
 
+    let ix: f32 = move_dx
+    let iz: f32 = move_dy
+    if (input_mask & IN_LEFT) != 0 { ix -= 1.0 }
+    if (input_mask & IN_RIGHT) != 0 { ix += 1.0 }
+    if (input_mask & IN_UP) != 0 { iz -= 1.0 }
+    if (input_mask & IN_DOWN) != 0 { iz += 1.0 }
+    let ilen: f32 = sqrt_f32(ix * ix + iz * iz)
+    if ilen > 1.0 { ix /= ilen; iz /= ilen }
     if (input_mask & IN_QA_GROW) != 0 {
-        f[ST_TARGET_RADIUS] = min_f32(f[ST_TARGET_RADIUS] + 30.0, 195.0)
+        f[ST_TARGET_RADIUS] = min_f32(f[ST_TARGET_RADIUS] + 30.0, R_SWEEP)
         f[ST_RADIUS] = f[ST_TARGET_RADIUS]
         f[ST_RADIUS_V] = 0.0
         check_tier_up(mut f)
@@ -866,31 +729,26 @@ pub fn step_sim(
         f[ST_CAM_VX] = 0.0; f[ST_CAM_VZ] = 0.0
     }
 
+    // A dense route can exhaust the skyline before its growth catches up.
+    // Digest the mass already collected instead of stranding an empty city.
+    let reserve: f32 = min_f32(R_SWEEP, f[ST_MASS] / 175.0)
+    f[ST_TARGET_RADIUS] = max_f32(f[ST_TARGET_RADIUS], min_f32(reserve, f[ST_TARGET_RADIUS] + dt * 0.67))
     let hr: f32 = max_f32(R_START, advance_state_spring(mut f, ST_RADIUS, ST_RADIUS_V, f[ST_TARGET_RADIUS], 0.48, 0.22, dt))
     if f.len() < 256 { return }
     f[ST_RADIUS] = hr
     check_tier_up(mut f)
     if f.len() < 256 { return }
 
-    let ix: f32 = move_dx
-    let iz: f32 = move_dy
-    if (input_mask & IN_LEFT) != 0 { ix -= 1.0 }
-    if (input_mask & IN_RIGHT) != 0 { ix += 1.0 }
-    if (input_mask & IN_UP) != 0 { iz -= 1.0 }
-    if (input_mask & IN_DOWN) != 0 { iz += 1.0 }
-    let ilen: f32 = sqrt_f32(ix * ix + iz * iz)
-    if ilen > 1.0 { ix = ix / ilen; iz = iz / ilen }
     let max_speed: f32 = 8.8 + hr * 1.15
     let hvx: f32 = lerp_f32(f[ST_HVX], ix * max_speed, clamp_f32(dt * 9.5, 0.0, 1.0))
     let hvz: f32 = lerp_f32(f[ST_HVZ], iz * max_speed, clamp_f32(dt * 9.5, 0.0, 1.0))
-    let raw_hx: f32 = clamp_f32(f[ST_HX] + hvx * sdt, -520.0, 520.0)
-    let raw_hz: f32 = clamp_f32(f[ST_HZ] + hvz * sdt, -520.0, 520.0)
+    let (raw_hx, raw_hz) = limit_disc(f[ST_HX] + hvx * sdt, f[ST_HZ] + hvz * sdt, CITY_R)
     let (hx, hz, out_hvx, out_hvz, bumped) = resolve_hole_obstacles(raw_hx, raw_hz, hvx, hvz, hr, f, bl_cnt, vh_cnt, pr_cnt)
     if f.len() < 256 { return }
     if bumped && f[ST_BUMP_COOLDOWN] <= 0.0 {
         f[ST_SHAKE_MAG] = max_f32(f[ST_SHAKE_MAG], 0.36)
         f[ST_BUMP_COOLDOWN] = 0.22
-        push_audio_event(mut f, EV_SPEW_THUD, 1.35, 0.28, 2.0)
+        push_audio_event(mut f, EV_THUD, 1.35, 0.28, 2.0)
         if f.len() < 256 { return }
     }
     f[ST_HX] = hx
@@ -899,7 +757,13 @@ pub fn step_sim(
     f[ST_HVZ] = out_hvz
 
     let slowmo_zoom_punch: f32 = if time_scale < 0.85 { (1.0 - time_scale) * 2.4 } else { 0.0 }
-    let target_dist: f32 = max_f32(15.0, (13.5 + hr * 4.85) * 1.20 - slowmo_zoom_punch)
+    let target_dist: f32 = 16.2 + hr * 5.82 + 240.0 * smoothstep_f32(35.0, 100.0, hr) - slowmo_zoom_punch
+    // The preview shortcut skips growth. Skip the same distance on the
+    // camera spring so rapid presses still frame the globe at 100 m.
+    if (input_mask & IN_QA_GROW) != 0 {
+        f[ST_CAM_DIST] = target_dist
+        f[ST_CAM_VDIST] = 0.0
+    }
     let _ = advance_state_spring(mut f, ST_CAM_DIST, ST_CAM_VDIST, target_dist, 0.90, 0.14, dt)
     let _ = advance_state_spring(mut f, ST_CAM_X, ST_CAM_VX, hx + out_hvx * 0.26, 0.42, 0.06, dt)
     let _ = advance_state_spring(mut f, ST_CAM_Z, ST_CAM_VZ, hz + out_hvz * 0.26, 0.42, 0.06, dt)
@@ -1013,7 +877,7 @@ pub fn step_sim(
                 if should_swallow(new_t, d, hr, 0.90, 1.05, 0.65, 0.52) {
                     if f.len() < F_MEM_LEN { break }
                     f[b + CF_STATE] = ES_SWALLOWED.to_f32()
-                    record_swallow(mut f, mut u, kind, col, rad, 0.35, kind.to_f32())
+                    record_swallow(mut f, mut u, col, rad, 0.35, kind.to_f32())
                     spawn_chunk(mut f, CHK_TORSO, nx, oy + 0.75, nz, dir_x * 4.0, 4.5, dir_z * 4.0, 0.26, 0.28, 0.22, col, pack_rgba(186, 12, 24), 130, true)
                     spawn_blood_stream_chain(mut f, mut u, nx, oy + 0.8, nz, 24, 0.0, 0.0)
                     spawn_blood_and_foam(mut f, mut u, nx, oy + 0.7, nz, rad, 72)
@@ -1068,10 +932,7 @@ pub fn step_sim(
                     step_crowd_steer(mut f, b, ox, oz, ph_w, want_x, want_z, spd_w, step_dt, hx, hz, if kind == CK_PED { 0.50 } else { 0.38 }, ES_INTACT.to_f32(), 0.0, 2, grid)
                 } else {
                     let nx: f32 = ox + want_x * spd_w * step_dt; let nz: f32 = oz + want_z * spd_w * step_dt
-                    let fx_w: f32 = ox; let fz_w: f32 = oz
-                    if home == 1.0 { fx_w = if nx > 350.0 { -350.0 } else if nx < -350.0 { 350.0 } else { nx } }
-                    else if home == 2.0 { fz_w = if nz > 350.0 { -350.0 } else if nz < -350.0 { 350.0 } else { nz } }
-                    else { fx_w = clamp_f32(nx, -386.0, 386.0); fz_w = clamp_f32(nz, -386.0, 386.0) }
+                    let (fx_w, fz_w) = limit_disc(nx, nz, CITY_R)
                     if f.len() < F_MEM_LEN { break }
                     f[b + CF_STATE] = ES_INTACT.to_f32(); f[b + CF_PHASE] = ph_w; f[b + CF_Y] = 0.0
                     f[b + CF_VX] = want_x; f[b + CF_VZ] = want_z; f[b + CF_X] = fx_w; f[b + CF_Z] = fz_w
@@ -1132,7 +993,7 @@ pub fn step_sim(
             if should_swallow(new_t, d, hr, 0.92, 1.05, 0.75, 0.55) {
                 if f.len() < F_MEM_LEN { break }
                 f[b + VF_STATE] = ES_SWALLOWED.to_f32()
-                record_swallow(mut f, mut u, 4, col, rad, 0.40, if kind == VK_BUS { 5.0 } else { 4.0 })
+                record_swallow(mut f, mut u, col, rad, 0.40, if kind == VK_BUS { 5.0 } else { 4.0 })
                 splat_blood_grid(mut f, ox, oz, 0.28)
                 spawn_debris(mut f, mut u, ox, 1.0, oz, 1.6, pack_rgba(214, 212, 206), pack_rgba(92, 96, 106), 8)
                 if kind == VK_BUS { trigger_destruction_slowmo(mut f, 0.30, 0.20, 0.48, 0.42) }
@@ -1183,7 +1044,7 @@ pub fn step_sim(
                 if should_swallow(new_t, d, hr, 0.48, 1.48, 0.32, 1.05) {
                     if f.len() < F_MEM_LEN { break }
                     f[b + PF_STATE] = ES_SWALLOWED.to_f32()
-                    record_swallow(mut f, mut u, 2, col, rad, 0.35, 2.0)
+                    record_swallow(mut f, mut u, col, rad, 0.35, 2.0)
                 }
             }
         }
@@ -1206,16 +1067,7 @@ pub fn step_sim(
             let c2: u32 = std.f32.to_bits(f[b + BF_COL2])
             let dx: f32 = hx - ox; let dz: f32 = hz - oz
             let d: f32 = sqrt_f32(dx * dx + dz * dz) + 0.01
-            if kind == BK_CORE {
-                if hr >= R_CORE_UNLOCK && d < hr * 1.18 {
-                    f[b + BF_STATE] = ES_SWALLOWED.to_f32()
-                    f[ST_PHASE] = PHASE_IMPLODE.to_f32()
-                    f[ST_IMPLODE_T] = 0.0
-                    f[ST_SHAKE_MAG] = 5.0
-                    f[ST_SLOWMO] = 0.0
-                    push_audio_event(mut f, EV_PLANET, 0.5, 1.0, 10.0)
-                }
-            } else if rad < hr * 0.94 && d < (if kind >= BK_MIDRISE { hr * 1.48 } else { hr * 2.85 }) {
+            if rad < hr * 0.94 && d < (if kind >= BK_MIDRISE { hr * 1.48 } else { hr * 2.85 }) {
                 let new_t: f32 = min_f32(old_t + sdt * 0.75, 1.0)
                 let inv_d: f32 = 1.0 / d
                 let dir_x: f32 = dx * inv_d; let dir_z: f32 = dz * inv_d
@@ -1279,7 +1131,7 @@ pub fn step_sim(
                 if should_swallow(new_t, d, hr, 0.92, 1.05, 0.72, 0.55) {
                     if f.len() < F_MEM_LEN { break }
                     f[b + BF_STATE] = ES_SWALLOWED.to_f32()
-                    record_swallow(mut f, mut u, 6 + kind, c1, rad, 0.75, (6 + kind).to_f32())
+                    record_swallow(mut f, mut u, c1, rad, 0.75, (6 + kind).to_f32())
                     spawn_ring_parts(mut f, 4, CHK_WALL, ox, 2.2, oz, dir_x, dir_z, rad * 0.35, 9.0, 1.8, 5.8, clamp_f32(bw * 0.17, 1.2, 2.5), clamp_f32(bh * 0.09, 0.85, 1.8), clamp_f32(bd * 0.15, 1.0, 2.2), c1, brick_c, 165, 4)
                     spawn_debris(mut f, mut u, ox, 2.6, oz, min_f32(rad * 0.45, 4.5), pack_rgba(234, 228, 216), pack_rgba(202, 202, 198), 18)
                     splat_blood_grid(mut f, ox, oz, 0.55)
@@ -1409,5 +1261,18 @@ pub fn step_sim(
             i += 1
         }
     }
-    if f.len() >= 256 { f[ST_ACTIVE_PTS] = active.to_f32() }
+    if f.len() < 256 { return }
+    f[ST_ACTIVE_PTS] = active.to_f32()
+    if hr >= R_SWEEP {
+        f[ST_PHASE] = PHASE_SWEEP.to_f32()
+        f[ST_HVX] = 0.0
+        f[ST_HVZ] = 0.0
+        f[ST_ACTIVE_PTS] = 0.0
+        f[ST_PHASE_T] = 0.0
+        f[ST_RC_FALL_SIN] = 0.0
+        for j in 0..MAX_CHUNKS {
+            f[OFF_CHUNK + j * CHUNK_STRIDE + CHF_META] = 0.0
+        }
+        push_audio_event(mut f, EV_PLANET, 1.0, 1.0, 0.0)
+    }
 }

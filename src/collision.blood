@@ -55,7 +55,7 @@ pub fn build_obstacle_grid(mut grid: [i32], f: [f32], bl_cnt: u64, vh_cnt: u64, 
     let bi: u64 = 0; let b: u64 = OFF_BLDG
     let bl_n: u64 = if bl_cnt > MAX_BUILDINGS { MAX_BUILDINGS } else { bl_cnt }
     while bi < bl_n {
-        if f[b + BF_STATE].to_u32() == ES_INTACT && f[b + BF_KIND].to_u32() <= BK_SKYSCRAPER {
+        if f[b + BF_STATE].to_u32() == ES_INTACT {
             grid_insert(mut grid, G_BHEAD, G_BNEXT, bi, f[b + BF_X], f[b + BF_Z])
         }
         bi += 1; b += BLDG_STRIDE
@@ -154,7 +154,7 @@ pub fn resolve_hole_obstacles(hx_in: f32, hz_in: f32, hvx_in: f32, hvz_in: f32, 
     let bi: u64 = 0; let b: u64 = OFF_BLDG
     let bl_n: u64 = if bl_cnt > MAX_BUILDINGS { MAX_BUILDINGS } else { bl_cnt }
     while bi < bl_n {
-        if f[b + BF_STATE].to_u32() == ES_INTACT && f[b + BF_KIND].to_u32() <= BK_SKYSCRAPER && f[b + BF_RADIUS] >= edible_cut {
+        if f[b + BF_STATE].to_u32() == ES_INTACT && f[b + BF_RADIUS] >= edible_cut {
             let (nxp, nzp, nx, nz, hit) = push_out_aabb(hx, hz, hole_r, f[b + BF_X], f[b + BF_Z], f[b + BF_W] * 0.5 + 0.15, f[b + BF_D] * 0.5 + 0.15)
             let (nhx, nhz, nvx, nvz, nb) = slide_hole_hit(hx, hz, hvx, hvz, bumped, nxp, nzp, nx, nz, hit)
             hx = nhx; hz = nhz; hvx = nvx; hvz = nvz; bumped = nb
@@ -335,7 +335,7 @@ pub fn resolve_crowd_obstacles(ox_in: f32, oz_in: f32, agent_r: f32, f: [f32], g
         }
     }
 
-    (clamp_f32(x, -388.0, 388.0), clamp_f32(z, -388.0, 388.0))
+    limit_disc(x, z, CITY_R)
 }
 
 /// Shared 2-pass personal-space separation helper (used by init clearance, title screen, and active gameplay!).

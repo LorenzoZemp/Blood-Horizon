@@ -1,0 +1,87 @@
+namespace blood_horizon
+
+// Keep the color of the most recent objects for the fountain at the end.
+@overflow(wrap)
+pub fn log_item(mut f: [f32], mut u: [u32], color: u32) {
+    if f.len() < 256 || u.len() < OFF_PCOL { return }
+    u[OFF_LOG + f[ST_EATEN].to_u64() % SWALLOW_LOG_MAX] = color
+    f[ST_EATEN] += 1.0
+}
+
+// The four pools share XYZ in their first three slots. Pull stragglers in
+// from the far coast as well, so there is no hunt for a last stray bird.
+@overflow(wrap)
+priv fn sweep_pool(mut f: [f32], mut u: [u32], base: u64, count: u64, stride: u64, state: u64, tear: u64, color: u64, dt: f32) {
+    if f.len() < OFF_ZBUF { return }
+    let t: f32 = f[ST_PHASE_T]
+    let k: f32 = min_f32(1.0, dt * (0.12 + t * t * 0.18))
+    let b: u64 = base
+    while b < base + count * stride {
+        if f[b + state] != ES_SWALLOWED.to_f32() {
+            let dx: f32 = f[b] - f[ST_HX]
+            let dz: f32 = f[b + 2] - f[ST_HZ]
+            let d: f32 = sqrt_f32(dx * dx + dz * dz)
+            if d < 62.0 {
+                f[b + state] = ES_SWALLOWED.to_f32()
+                log_item(mut f, mut u, std.f32.to_bits(f[b + color]))
+                f[ST_SCORE] += 100.0
+            } else {
+                f[b + state] = ES_PULLING.to_f32()
+                f[b + tear] = max_f32(f[b + tear], smoothstep_f32(320.0, 68.0, d))
+                f[b] -= k * (dx + dz * 0.75)
+                f[b + 2] -= k * (dz - dx * 0.75)
+            }
+        }
+        b += stride
+    }
+}
+
+@overflow(wrap)
+pub fn step_finale(mut f: [f32], mut u: [u32], mask: u32, x: f32, y: f32, dt: f32) {
+    if f.len() < F_MEM_LEN || u.len() < U_MEM_LEN { return }
+    let phase: u32 = f[ST_PHASE].to_u32()
+    let t: f32 = f[ST_PHASE_T] + dt
+    f[ST_PHASE_T] = t
+    if phase == PHASE_WIN {
+        step_spew(mut f, mut u, mask, x, y, dt)
+        return
+    }
+    f[ST_ELAPSED] += dt
+    if phase == PHASE_SWEEP {
+        sweep_pool(mut f, mut u, OFF_CROWD, f[ST_CROWD_COUNT].to_u64(), CROWD_STRIDE, CF_STATE, CF_SWALLOW_T, CF_COLOR, dt)
+        sweep_pool(mut f, mut u, OFF_VEH, f[ST_VEH_COUNT].to_u64(), VEH_STRIDE, VF_STATE, VF_SWALLOW_T, VF_COLOR, dt)
+        sweep_pool(mut f, mut u, OFF_PROP, f[ST_PROP_COUNT].to_u64(), PROP_STRIDE, PF_STATE, PF_SWALLOW_T, PF_COLOR, dt)
+        sweep_pool(mut f, mut u, OFF_BLDG, f[ST_BLDG_COUNT].to_u64(), BLDG_STRIDE, BF_STATE, BF_SWALLOW_T, BF_COL1, dt)
+
+        // Ease both targets to the pole together. The last city frame and
+        // the first fracture frame use exactly the same lens and camera.
+        let k: f32 = if t >= 4.0 { 0.0 } else {
+            (1.0 - smoothstep_f32(0.0, 4.0, t)) / max_f32(0.000001, 1.0 - smoothstep_f32(0.0, 4.0, t - dt))
+        }
+        f[ST_HX] *= k; f[ST_HZ] *= k
+        f[ST_CAM_X] *= k; f[ST_CAM_Z] *= k
+        f[ST_CAM_DIST] = BREAK_DIST + (f[ST_CAM_DIST] - BREAK_DIST) * k
+        f[ST_RADIUS] = R_SWEEP
+        let settle: f32 = max_f32(0.0, 1.0 - dt * 6.0)
+        f[ST_GULP] *= settle
+        f[ST_SHAKE_X] *= settle; f[ST_SHAKE_Y] *= settle
+        f[ST_IMPACT_FLASH_VAL] *= settle
+        f[ST_TIME_SCALE] = 1.0 - (1.0 - f[ST_TIME_SCALE]) * settle
+        if t >= 4.15 && f[ST_EATEN] >= f[ST_CROWD_COUNT] + f[ST_PROP_COUNT] + f[ST_VEH_COUNT] + f[ST_BLDG_COUNT] {
+            f[ST_PHASE] = PHASE_IMPLODE.to_f32()
+            f[ST_PHASE_T] = 0.0
+            push_audio_event(mut f, EV_PLANET, 1.0, 1.0, 0.0)
+        }
+    } else if phase == PHASE_IMPLODE {
+        if t >= 4.55 && t - dt < 4.55 { push_audio_event(mut f, EV_PLANET, 1.0, 1.0, 0.0) }
+        if t >= BREAK_TIME {
+            f[ST_PHASE] = PHASE_BLACK.to_f32()
+            f[ST_PHASE_T] = 0.0
+            f[ST_EATEN] += 1.0
+        }
+    } else if t >= BLACK_TIME {
+        f[ST_PHASE] = PHASE_WIN.to_f32()
+        f[ST_PHASE_T] = 0.0
+        f[ST_EARTH_Y] = 60.0
+    }
+}

@@ -394,7 +394,7 @@ priv fn draw_paper_card_ex(
 }
 
 @overflow(wrap)
-priv fn draw_spew_card(mut fb: [u32], x: i32, accent: u32, l1: str, v1: u32, l2: str, paper: u32, muted: u32, ink: u32) {
+priv fn draw_result_card(mut fb: [u32], x: i32, accent: u32, l1: str, v1: u32, l2: str, paper: u32, muted: u32, ink: u32) {
     draw_paper_card(mut fb, x, 22, 214, 112, 16, paper, accent, 0.95)
     let tx: f32 = (x + 20).to_f32()
     let _ = draw_txt(mut fb, l1, tx, 34.0, 10.5, 1.0, muted)
@@ -448,38 +448,45 @@ pub fn draw_hud(mut fb: [u32], state: [f32]) {
         return
     }
 
-    if phase == PHASE_SPEW {
-        let spew_t: f32 = state[ST_SPEW_T]
+    if phase == PHASE_WIN {
+        let result_t: f32 = state[ST_PHASE_T]
         draw_pill_centered(mut fb, "PLANET DEVOURED!", 12, 44, 18, 52.0, paper, 0, 24.0, 20.0, 2.0, crimson)
-        if spew_t > 1.8 {
-            draw_spew_card(mut fb, 28, crimson, "SCORE", state[ST_SCORE].to_u32(), "MAX COMBO", paper, muted_ink, ink)
+        if result_t > 1.8 {
+            draw_result_card(mut fb, 28, crimson, "SCORE", state[ST_SCORE].to_u32(), "MAX COMBO", paper, muted_ink, ink)
             let x_end: f32 = draw_txt(mut fb, "X", 48.0, 103.0, 15.0, 1.5, crimson)
             let _ = draw_num(mut fb, state[ST_MAX_MULT].to_u32(), x_end + 1.0, 103.0, 15.0, 1.5, crimson)
 
-            draw_spew_card(mut fb, 718, ink, "DEVOURED", state[ST_EATEN].to_u32(), "TIME", paper, muted_ink, ink)
+            draw_result_card(mut fb, 718, ink, "DEVOURED", state[ST_EATEN].to_u32(), "TIME", paper, muted_ink, ink)
             let total_s: u32 = max_f32(0.0, state[ST_ELAPSED]).to_u32()
             let t_end: f32 = draw_vec_u32(mut fb, total_s / 60, 738.0, 103.0, 15.0, 1.45, ink, 2, false)
             let t_col: f32 = draw_txt(mut fb, ":", t_end - 1.0, 103.0, 15.0, 1.45, ink)
             let _ = draw_vec_u32(mut fb, total_s % 60, t_col + 1.0, 103.0, 15.0, 1.45, ink, 2, false)
 
-            let restart: str = if touch { "TAP TO PLAY AGAIN" } else { "CLICK OR PRESS R TO PLAY AGAIN" }
-            draw_pill_centered(mut fb, restart, 478, 42, 21, 54.0, paper, 0, 492.0, 13.0, 1.3, crimson)
+            draw_paper_card(mut fb, 390, 478, 180, 42, 21, paper, 0, 1.0)
+            draw_vec_centered(mut fb, if touch { "PLAY AGAIN" } else { "PLAY AGAIN / R" }, 492.0, 13.0, 1.3, crimson, 0)
+            if result_t < 7.0 {
+                let hint: str = if touch { "TAP OR DRAG TO SCATTER" } else { "CLICK OR DRAG TO SCATTER" }
+                draw_paper_card(mut fb, 28, 144, 214, 31, 14, ink, 0, 0.96)
+                let _ = draw_txt(mut fb, hint, 135.0 - measure_vec_str(mut fb, hint, 9.5, 0.95) * 0.5, 155.0, 9.5, 0.95, paper)
+            }
         }
         return
     }
 
-    // === ACTIVE GAMEPLAY: SNUG AUTO-FITTED EDITORIAL WARM-CREAM HUD ===
+    if phase == PHASE_SWEEP {
+        if state[ST_PHASE_T] < 3.3 {
+            draw_pill_centered(mut fb, "FINAL PULL", 18, 42, 21, 48.0, ink, crimson, 31.0, 16.5, 1.75, paper)
+        }
+        return
+    }
+
     let radius: f32 = state[ST_RADIUS]
 
     // Auto-fitted Top-Left Size + Comma-Formatted Score Card
     let score_u: u32 = state[ST_SCORE].to_u32()
     let m_int: u32 = radius.to_u32()
     let score_line_w: f32 = 52.6 + measure_vec_u32(mut fb, score_u, 10.0, 1.05, 1, true)
-    let size_line_w: f32 = if radius < R_CORE_UNLOCK {
-        measure_vec_u32(mut fb, m_int, 21.0, 2.1, 1, false) + 41.76
-    } else {
-        101.37
-    }
+    let size_line_w: f32 = measure_vec_u32(mut fb, m_int, 21.0, 2.1, 1, false) + 41.76
     let tl_w: i32 = clamp_f32(max_f32(score_line_w, size_line_w) + 42.0, 118.0, 210.0).to_i32()
     let tier_prog: f32 = 1.0
     let ti_p: u64 = 0
@@ -492,15 +499,11 @@ pub fn draw_hud(mut fb: [u32], state: [f32]) {
     }
     let apoc_border: u32 = if radius >= 20.0 { crimson } else { 0 }
     draw_paper_card_ex(mut fb, 20, 18, tl_w, 60, 14, paper, crimson, tier_prog, apoc_border, 0.95)
-    if radius < R_CORE_UNLOCK {
-        let m_dec: u32 = ((radius - m_int.to_f32()) * 10.0).to_u32()
-        let cx: f32 = draw_num(mut fb, m_int, 40.0, 27.0, 21.0, 2.1, ink)
-        let cx_d: f32 = draw_txt(mut fb, ".", cx - 3.0, 27.0, 21.0, 2.1, ink)
-        let cx2: f32 = draw_num(mut fb, m_dec, cx_d - 2.0, 27.0, 21.0, 2.1, ink)
-        let _ = draw_txt(mut fb, "M", cx2 + 1.0, 34.0, 14.0, 1.6, crimson)
-    } else {
-        let _ = draw_txt(mut fb, "PLANET", 40.0, 29.0, 19.0, 2.0, crimson)
-    }
+    let m_dec: u32 = ((radius - m_int.to_f32()) * 10.0).to_u32()
+    let cx: f32 = draw_num(mut fb, m_int, 40.0, 27.0, 21.0, 2.1, ink)
+    let cx_d: f32 = draw_txt(mut fb, ".", cx - 3.0, 27.0, 21.0, 2.1, ink)
+    let cx2: f32 = draw_num(mut fb, m_dec, cx_d - 2.0, 27.0, 21.0, 2.1, ink)
+    let _ = draw_txt(mut fb, "M", cx2 + 1.0, 34.0, 14.0, 1.6, crimson)
     let sc_x: f32 = draw_txt(mut fb, "SCORE", 40.0, 57.0, 10.0, 1.0, muted_ink)
     let _ = draw_vec_u32(mut fb, score_u, sc_x + 4.0, 57.0, 10.0, 1.05, ink, 1, true)
 
@@ -533,17 +536,13 @@ pub fn draw_hud(mut fb: [u32], state: [f32]) {
     let hot_gold: u32 = pack_rgba(255, 212, 118)
     let tag_text: str = ""
     let tag_tier: u32 = 0 // 0=none, 1=plain cream, 2=crimson-border cream, 3=obsidian+gold
-    if radius >= R_CORE_UNLOCK && phase == PHASE_PLAY {
-        tag_text = "RETURN TO CITY CENTER"
-        tag_tier = 3
-    } else if state[ST_BANNER_TIMER] > 0.0 {
+    if state[ST_BANNER_TIMER] > 0.0 {
         let bk: u32 = state[ST_BANNER_KIND].to_u32()
         tag_text = match bk {
             2 => "RUSH HOUR",
             3 => "SUBURB SHREDDER",
             4 => "SKYLINE COLLAPSE",
-            5 => "PLANETARY MASS",
-            _ => "CORE EXPOSED",
+            _ => "PLANETARY MASS",
         }
         tag_tier = if bk >= 4 { 3 } else { 2 }
     } else if state[ST_STREAK_TIMER] > 0.0 {

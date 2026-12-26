@@ -1,6 +1,6 @@
 namespace blood_horizon
 
-// Fixed tilted top-down camera pitch (~52 deg down) & telephoto miniature-diorama focal length
+// Close-up pitch (~52 degrees down) and focal length in framebuffer pixels.
 pub const CAM_COS_P: f32 = 0.61566
 pub const CAM_SIN_P: f32 = 0.78801
 pub const CAM_FOCAL: f32 = 648.0
@@ -56,19 +56,9 @@ pub fn warp_spaghetti_st(f: [f32], x: f32, y: f32, z: f32) -> (f32, f32, f32) {
     (nx, ny, nz)
 }
 
-/// Transform world vertex -> camera space (cx, cy, cz).
-pub fn to_cam_space(wx: f32, wy: f32, wz: f32, cam_x: f32, cam_y: f32, cam_z: f32) -> (f32, f32, f32) {
-    let px: f32 = wx - cam_x
-    let py: f32 = wy - cam_y
-    let pz: f32 = wz - cam_z
-    let cz: f32 = -pz * CAM_COS_P - py * CAM_SIN_P
-    let cy: f32 = py * CAM_COS_P - pz * CAM_SIN_P
-    (px, cy, cz)
-}
-
 /// Perspective frustum test returning camera depth `cz` (or `-1.0` if culled).
-pub fn frustum_cz(ox: f32, oy: f32, oz: f32, rad_xy: f32, half_h: f32, cam_x: f32, cam_y: f32, cam_z: f32) -> f32 {
-    let (cx, cy, cz) = to_cam_space(ox, oy + half_h, oz, cam_x, cam_y, cam_z)
+pub fn frustum_cz(f: [f32], ox: f32, oy: f32, oz: f32, rad_xy: f32, half_h: f32) -> f32 {
+    let (cx, cy, cz) = to_cam_space(f, ox, oy + half_h, oz)
     let br: f32 = max_f32(rad_xy, half_h) * 1.48 + 1.5
     let z_max: f32 = cz + br
     if z_max < 0.65 { return -1.0 }
@@ -219,11 +209,10 @@ priv fn draw_poly_3d(
     is_quad: bool,
 ) {
     if f.len() < 256 { return }
-    let cam_x: f32 = f[ST_RC_CX]; let cam_y: f32 = f[ST_RC_CY]; let cam_z: f32 = f[ST_RC_CZ]
-    let (cx0, cy0, cz0) = to_cam_space(x0, y0, z0, cam_x, cam_y, cam_z)
-    let (cx1, cy1, cz1) = to_cam_space(x1, y1, z1, cam_x, cam_y, cam_z)
-    let (cx2, cy2, cz2) = to_cam_space(x2, y2, z2, cam_x, cam_y, cam_z)
-    let (cx3, cy3, cz3) = if is_quad { to_cam_space(x3, y3, z3, cam_x, cam_y, cam_z) } else { (cx2, cy2, cz2) }
+    let (cx0, cy0, cz0) = to_cam_space(f, x0, y0, z0)
+    let (cx1, cy1, cz1) = to_cam_space(f, x1, y1, z1)
+    let (cx2, cy2, cz2) = to_cam_space(f, x2, y2, z2)
+    let (cx3, cy3, cz3) = if is_quad { to_cam_space(f, x3, y3, z3) } else { (cx2, cy2, cz2) }
     if cz0 < 0.65 || cz1 < 0.65 || cz2 < 0.65 || cz3 < 0.65 { return }
     let iz0: f32 = 1.0 / cz0; let iz1: f32 = 1.0 / cz1; let iz2: f32 = 1.0 / cz2; let iz3: f32 = 1.0 / cz3
     let sx0: f32 = 480.0 + cx0 * CAM_FOCAL * iz0; let sy0: f32 = 270.0 - cy0 * CAM_FOCAL * iz0
@@ -614,37 +603,6 @@ pub fn draw_lowpoly_sphere_3d(mut u: [u32], mut f: [f32], cx: f32, cy: f32, cz: 
 @overflow(wrap)
 pub fn draw_cone_3d(mut u: [u32], mut f: [f32], x: f32, y0: f32, y1: f32, z: f32, rb: f32, col: u32) {
     draw_tube_4(mut u, mut f, x, y0, z, x, y1, z, rb, 0.0, col)
-}
-
-/// Jagged 7-sided rocky coastal archipelago cliff with grass cap & layered base!
-@overflow(wrap)
-priv fn rock_pt(f: [f32], cx: f32, y_base: f32, cz: f32, rad: f32, height: f32, seed: u32, idx: u32) -> (f32, f32, f32, f32, f32, f32, f32, f32, f32) {
-    let a: f32 = (idx.to_f32() / 7.0) * TAU + (seed.to_f32() * 0.37)
-    let im: u32 = idx % 7
-    let j: f32 = 0.78 + ((hash_u32(seed * 17 + im) & 255).to_f32() / 255.0) * 0.44
-    let h: f32 = height * (0.76 + ((hash_u32(seed * 31 + im) & 255).to_f32() / 255.0) * 0.38)
-    let c: f32 = cos_f32(a); let s: f32 = sin_f32(a)
-    let rb: f32 = rad * j * 1.18; let rt: f32 = rad * j * 0.78
-    let (px, py, pz) = warp_spaghetti_st(f, cx + c * rb, y_base, cz + s * rb)
-    let (mx, my, mz) = warp_spaghetti_st(f, cx + c * rb, y_base + 2.6, cz + s * rb)
-    let (qx, qy, qz) = warp_spaghetti_st(f, cx + c * rt, y_base + h, cz + s * rt)
-    (px, py, pz, mx, my, mz, qx, qy, qz)
-}
-
-@overflow(wrap)
-pub fn draw_rock_island_3d(mut u: [u32], mut f: [f32], cx: f32, y_base: f32, cz: f32, rad: f32, height: f32, seed: u32, col_rock: u32, col_magma: u32) {
-    let grass_col: u32 = pack_rgba(112, 186, 102)
-    let (ttx, tty, ttz) = warp_spaghetti_st(f, cx, y_base + height + rad * 0.14, cz)
-    let (p0x, p0y, p0z, m0x, m0y, m0z, q0x, q0y, q0z) = rock_pt(f, cx, y_base, cz, rad, height, seed, 0)
-    let i: u32 = 0
-    while i < 7 {
-        let (p1x, p1y, p1z, m1x, m1y, m1z, q1x, q1y, q1z) = rock_pt(f, cx, y_base, cz, rad, height, seed, i + 1)
-        draw_quad_3d(mut u, mut f, p0x, p0y, p0z, p1x, p1y, p1z, m1x, m1y, m1z, m0x, m0y, m0z, col_magma, false)
-        draw_quad_3d(mut u, mut f, m0x, m0y, m0z, m1x, m1y, m1z, q1x, q1y, q1z, q0x, q0y, q0z, col_rock, false)
-        draw_tri_world(mut u, mut f, ttx, tty, ttz, q0x, q0y, q0z, q1x, q1y, q1z, grass_col, false)
-        p0x = p1x; p0y = p1y; p0z = p1z; m0x = m1x; m0y = m1y; m0z = m1z; q0x = q1x; q0y = q1y; q0z = q1z
-        i += 1
-    }
 }
 
 // Packed RGB character/vehicle palettes: 0..4 pants, 4..8 skin, 8..12 hair, 12..16 hat, 16..19 bp, 19..22 sc, 22..34 veh

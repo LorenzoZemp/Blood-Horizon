@@ -1,0 +1,257 @@
+namespace blood_horizon
+
+// After the last building is gone, the chunk arena holds one transform per
+// slab. The particle arena holds the visible shell and two sky backgrounds.
+// The raycast supplies the position AND the color of every surface sample.
+const SIDE: u64 = 12
+const SLAB: u64 = 24
+const SKY_FROM: u64 = OFF_PCOL + 262144
+const SKY_TO: u64 = OFF_PMETA + 262144
+
+@overflow(wrap)
+pub fn fracture_globe(mut f: [f32], mut u: [u32]) {
+    if f.len() < F_MEM_LEN || u.len() < U_MEM_LEN { return }
+    for j in 0..SIDE * SIDE {
+        let b: u64 = OFF_CHUNK + j * SLAB
+        let h: u32 = hash_u32(j.to_u32() + 673)
+        f[b] = ((j % SIDE).to_f32() - 5.5) * 48.0 + (h & 255).to_f32() * 0.15 - 19.0
+        f[b + 1] = ((j / SIDE).to_f32() - 5.5) * 48.0 + ((h >> 8) & 255).to_f32() * 0.15 - 19.0
+        for k in 2..6u64 { f[b + k] = 0.0 }
+    }
+
+    let count: u64 = 0
+    for i in 0..FB_PIXELS {
+        let color: u32 = u[i]
+        let sky: u32 = sky_pixel(pack_rgba(7, 6, 24), i, -100000000.0)
+        if color >> 24 != 0 {
+            // Preserve the gameplay hole, including its exact silhouette.
+            // Stars show through the gaps as the atmosphere dissipates.
+            u[SKY_FROM + i] = color
+            u[SKY_TO + i] = if f[OFF_ZBUF + i] > 0.0 { 0x0003_0002 } else { sky }
+            continue
+        }
+        u[SKY_FROM + i] = sky; u[SKY_TO + i] = sky
+        let dx: f32 = (i % FB_W).to_f32() - 480.0
+        let dy: f32 = (i / FB_W).to_f32() - 270.0
+        let r: f32 = sqrt_f32(dx * dx + dy * dy)
+        // Warp the Voronoi fault lines on two scales. A moving front lights
+        // the faults from the hole out toward the horizon.
+        let rough: f32 = noise2_f32(46, dx * 0.17, dy * 0.17)
+        let x: f32 = dx + 6.0 * noise2_f32(117, dx * 0.064, dy * 0.064) + 2.0 * rough
+        let y: f32 = dy + 6.0 * noise2_f32(29, dx * 0.051, dy * 0.051) - 2.0 * rough
+        let j0: u64 = (x / 48.0 + 5.0).to_u64() + SIDE * (y / 48.0 + 5.0).to_u64()
+        let best: u64 = 0
+        let first: f32 = 100000.0; let second: f32 = first
+        for j in 0..9u64 {
+            let b: u64 = OFF_CHUNK + (j0 + j % 3 + j / 3 * SIDE) * SLAB
+            let ax: f32 = x - f[b]; let ay: f32 = y - f[b + 1]
+            let dist: f32 = ax * ax + ay * ay
+            if dist < first { second = first; first = dist; best = b }
+            else if dist < second { second = dist }
+        }
+        let depth: f32 = 1.0 / f[OFF_ZBUF + i]
+        let vx: f32 = dx * (depth / CAM_FOCAL); let vy: f32 = dy * (depth / CAM_FOCAL)
+        f[OFF_PX + count] = vx; f[OFF_PY + count] = vy; f[OFF_PZ + count] = depth
+        f[OFF_VX + count] = (sqrt_f32(second) - sqrt_f32(first)) * 0.5
+        f[OFF_VY + count] = max_f32(0.0, (r - 88.0) * 0.009 + rough * 0.032 + noise2_f32(909, x * 0.017, y * 0.017) * 0.18)
+        f[OFF_VZ + count] = i.to_f32()
+        u[OFF_PMETA + count] = best.to_u32()
+        u[OFF_PCOL + count] = color | 0xFF00_0000
+        f[best + 2] += vx; f[best + 3] += vy; f[best + 4] += depth
+        f[best + 5] += 1.0
+        count += 1
+    }
+    f[ST_BREAK_COUNT] = count.to_f32()
+    for j in 0..SIDE * SIDE {
+        let b: u64 = OFF_CHUNK + j * SLAB
+        if f[b + 5] > 0.0 {
+            let h: u32 = hash_u32(j.to_u32() + 311)
+            for k in 2..5u64 { f[b + k] /= f[b + 5] }
+            let r: f32 = sqrt_f32(f[b + 2] * f[b + 2] + f[b + 3] * f[b + 3]) * CAM_FOCAL / f[b + 4]
+            f[b] = 0.46 + (r - 80.0) * 0.009 + (h & 255).to_f32() * 0.0036
+            f[b + 1] = 1.85 + ((h >> 8) & 255).to_f32() * 0.0055
+            f[b + 6] = ((h >> 16) & 255).to_f32() * 0.00784 - 1.0
+            f[b + 7] = (h >> 24).to_f32() * 0.00784 - 1.0
+        }
+    }
+}
+
+// Lift each plate away from its neighbors before gravity bends its path
+// inward. Transform the center of the planet too, for the cut faces below.
+@overflow(wrap)
+priv fn move_slabs(mut f: [f32], t: f32) {
+    if f.len() < OFF_VEH { return }
+    for j in 0..SIDE * SIDE {
+        let b: u64 = OFF_CHUNK + j * SLAB
+        if f[b + 5] == 0.0 { continue }
+        let p: f32 = clamp_f32((t - f[b]) / f[b + 1], 0.0, 1.0)
+        f[b + 8] = p
+        if p <= 0.0 || p >= 1.0 { continue }
+        let kick: f32 = smoothstep_f32(0.0, 0.25, p)
+        let spin: f32 = f[b + 6]; let tilt: f32 = f[b + 7]
+        let pull: f32 = p * p * (0.72 + 0.28 * p)
+        let angle: f32 = pull * (2.22 + tilt * 0.96) + kick * 0.13 * spin
+        let drift: f32 = (1.0 - pull) * (1.0 + (0.076 + tilt * 0.085) * kick)
+        let cx: f32 = f[b + 2]; let cy: f32 = f[b + 3]; let cz: f32 = f[b + 4]
+        let ca: f32 = cos_f32(angle); let sa: f32 = sin_f32(angle)
+        f[b + 9] = (cx * ca - cy * sa) * drift
+        f[b + 10] = (cx * sa + cy * ca) * drift
+        f[b + 11] = lerp_f32(cz - kick * (61.0 + 55.0 * spin), BREAK_DIST + 45.0, pull)
+        let a: f32 = spin * (kick * 0.23 + pull * 3.4) + angle
+        let v: f32 = tilt * (kick * 0.41 + pull * 2.15)
+        f[b + 12] = cos_f32(a); f[b + 13] = sin_f32(a)
+        f[b + 14] = cos_f32(v); f[b + 15] = sin_f32(v)
+        f[b + 16] = 1.0 - pull * 0.9
+        f[b + 17] = 1.0 - (1.0 - f[b + 14]) * 0.30
+        let rx: f32 = (BREAK_DIST + PLANET_R - cz) * f[b + 15] - cx * f[b + 14]
+        f[b + 18] = f[b + 9] + (rx * f[b + 12] + cy * f[b + 13]) * f[b + 16]
+        f[b + 19] = f[b + 10] + (rx * f[b + 13] - cy * f[b + 12]) * f[b + 16]
+        f[b + 20] = f[b + 11] + ((BREAK_DIST + PLANET_R - cz) * f[b + 14] + cx * f[b + 15]) * f[b + 16]
+    }
+}
+
+@overflow(wrap)
+priv fn splat(mut f: [f32], mut u: [u32], x: f32, y: f32, z: f32, color: u32) {
+    if f.len() < OFF_PX || u.len() < FB_PIXELS { return }
+    let iz: f32 = 1.0 / z
+    let dx: f32 = x * CAM_FOCAL * iz; let dy: f32 = y * CAM_FOCAL * iz
+    let sx: f32 = 480.0 + dx
+    let sy: f32 = 270.0 + dy
+    // Gravity pulls the leading edge of each falling piece faster.
+    let r2: f32 = dx * dx + dy * dy
+    if r2 < 25600.0 {
+        let k: f32 = smoothstep_f32(25600.0, 6800.0, r2) * smoothstep_f32(0.7, 2.8, f[ST_PHASE_T])
+        sx -= (0.12 * dx + 0.16 * dy) * k
+        sy += (0.16 * dx - 0.12 * dy) * k
+    }
+    if sx < 0.0 || sx >= 959.0 || sy < 0.0 || sy >= 539.0 { return }
+    let i: u64 = sy.to_u64() * FB_W + sx.to_u64()
+    for j in 0..4u64 {
+        let idx: u64 = i + j % 2 + j / 2 * FB_W
+        if f[OFF_ZBUF + idx] < iz {
+            f[OFF_ZBUF + idx] = iz
+            u[idx] = color
+        }
+    }
+}
+
+@overflow(wrap)
+pub fn render_breakup(mut f: [f32], mut u: [u32]) {
+    if f.len() < F_MEM_LEN || u.len() < U_MEM_LEN { return }
+    let t: f32 = f[ST_PHASE_T]
+    let clear: f32 = smoothstep_f32(1.2, 2.1, t)
+    let fade: f32 = 1.0 - smoothstep_f32(BREAK_TIME - 0.68, BREAK_TIME, t)
+    for i in 0..FB_PIXELS {
+        let sky: u32 = u[SKY_TO + i]
+        let c: u32 = if clear >= 1.0 { sky } else { lerp_rgba(u[SKY_FROM + i], sky, clear) }
+        u[i] = if fade >= 1.0 { c } else { scale_rgba(c, fade) }
+        f[OFF_ZBUF + i] = if sky >> 24 == 0 { 1.0 } else { 0.0 }
+    }
+    move_slabs(mut f, t)
+    let i: u64 = 0
+    while i < f[ST_BREAK_COUNT].to_u64() {
+        let b: u64 = u[OFF_PMETA + i].to_u64()
+        let p: f32 = f[b + 8]
+        if p < 1.0 {
+            let gap: f32 = f[OFF_VX + i]
+            let c: u32 = u[OFF_PCOL + i]
+            if gap < 6.0 {
+                let heat: f32 = smoothstep_f32(0.0, 0.22, t - f[OFF_VY + i]) * (1.0 - p * 0.46)
+                let glow: f32 = (1.0 - gap / 6.0) * heat
+                c = add_glow_rgba(c, pack_rgba(255, 54, 8), glow * glow * 0.95)
+                if gap < 1.5 { c = lerp_rgba(c, pack_rgba(255, 233, 135), heat * (1.0 - gap * 0.55)) }
+            }
+            let z: f32 = f[OFF_PZ + i]
+            if p <= 0.0 {
+                let idx: u64 = f[OFF_VZ + i].to_u64()
+                let iz: f32 = 1.0 / z
+                if f[OFF_ZBUF + idx] < iz { u[idx] = c; f[OFF_ZBUF + idx] = iz }
+            } else {
+                let dx: f32 = f[OFF_PX + i] - f[b + 2]
+                let dy: f32 = f[OFF_PY + i] - f[b + 3]
+                let dz: f32 = z - f[b + 4]
+                let rx: f32 = dx * f[b + 14] + dz * f[b + 15]
+                let size: f32 = f[b + 16]
+                let vx: f32 = f[b + 9] + (rx * f[b + 12] - dy * f[b + 13]) * size
+                let vy: f32 = f[b + 10] + (rx * f[b + 13] + dy * f[b + 12]) * size
+                let vz: f32 = f[b + 11] + (dz * f[b + 14] - dx * f[b + 15]) * size
+                // A single pixel near the limb subtends a long strip of
+                // crust. Fill that strip when a plate turns toward the eye.
+                let steps: u64 = if z < 800.0 { 1 } else { 1 + ((z - 800.0) * 0.061).to_u64() }
+                let edge: bool = gap < 1.18 || z > 921.0
+                let h: u32 = hash_u32(i.to_u32())
+                let front: u32 = scale_rgba(c, f[b + 17] * fade)
+                let ox: f32 = (f[OFF_PX + i] / z) * f[b + 14] + f[b + 15]
+                let oy: f32 = f[OFF_PY + i] / z
+                let oz: f32 = f[b + 14] - (f[OFF_PX + i] / z) * f[b + 15]
+                let sx: f32 = (ox * f[b + 12] - oy * f[b + 13]) * size * 1.82
+                let sy: f32 = (ox * f[b + 13] + oy * f[b + 12]) * size * 1.82
+                for k in 0..steps {
+                    let px: f32 = vx - sx * k.to_f32()
+                    let py: f32 = vy - sy * k.to_f32()
+                    let pz: f32 = vz - oz * size * 1.82 * k.to_f32()
+                    splat(mut f, mut u, px, py, pz, front)
+                    if edge {
+                        // Uneven basalt over a hot, tapering fracture face.
+                        let shade: f32 = fade * (0.62 + (h & 255).to_f32() * 0.0017)
+                        for j in 1..12u64 {
+                            let d: f32 = j.to_f32() * 0.0064
+                            let melt: f32 = smoothstep_f32(0.01, 0.085, d + ((h >> 8) & 31).to_f32() * 0.00065)
+                            let wall: u32 = lerp_rgba(pack_rgba(40, 20, 41), pack_rgba(255, 85, 21), melt)
+                            splat(mut f, mut u, lerp_f32(px, f[b + 18], d), lerp_f32(py, f[b + 19], d), lerp_f32(pz, f[b + 20], d), scale_rgba(wall, shade))
+                        }
+                    }
+                }
+            }
+        }
+        i += 1
+    }
+    draw_ejecta(mut f, mut u, t, fade)
+}
+
+// Small chips shear off along the same cracks. Lighter particles accelerate
+// into the throat ahead of the slabs, tracing the direction of the pull.
+@overflow(wrap)
+priv fn draw_ejecta(mut f: [f32], mut u: [u32], t: f32, fade: f32) {
+    if f.len() < F_MEM_LEN || u.len() < U_MEM_LEN { return }
+    let i: u64 = 0
+    while i < f[ST_BREAK_COUNT].to_u64() {
+        let b: u64 = u[OFF_PMETA + i].to_u64()
+        let h: u32 = hash_u32(i.to_u32() + 7)
+        let a: f32 = (h & 255).to_f32() / 255.0
+        let spin: f32 = ((h >> 8) & 255).to_f32() / 255.0
+        let launch: f32 = lerp_f32(f[OFF_VY + i] + 0.1, f[b] + 0.86, (h >> 24).to_f32() / 255.0)
+        let p: f32 = (t - launch) / (1.42 + a * 1.15)
+        if p > 0.0 && p < 1.0 && f[OFF_VX + i] < 4.7 {
+            let pull: f32 = p * p
+            let angle: f32 = p * (spin - 0.45) * 0.63 + pull * (0.91 + 2.2 * spin)
+            let spread: f32 = ((h >> 16) & 255).to_f32() / 255.0
+            let r: f32 = (1.0 - pull) * (1.0 + p * (spread * 1.75 - 0.53))
+            let x: f32 = f[OFF_PX + i]; let y: f32 = f[OFF_PY + i]; let z: f32 = f[OFF_PZ + i]
+            let nx: f32 = (x * cos_f32(angle) - y * sin_f32(angle)) * r
+            let ny: f32 = (y * cos_f32(angle) + x * sin_f32(angle)) * r
+            let light: f32 = fade * smoothstep_f32(0.0, 0.09, p) * (0.45 + a * 0.72)
+            let color: u32 = if spin > 0.51 { lerp_rgba(pack_rgba(255, 77, 25), pack_rgba(255, 239, 143), spread) } else { u[OFF_PCOL + i] }
+            let vx: f32 = nx * 600.0 / z; let vy: f32 = ny * 600.0 / z
+            if a > 0.56 {
+                splat(mut f, mut u, vx, vy, 600.0, scale_rgba(color, light))
+            } else {
+                let px: f32 = 480.0 + nx * CAM_FOCAL / z
+                let py: f32 = 270.0 + ny * CAM_FOCAL / z
+                if px > 0.0 && px < 960.0 && py > 0.0 && py < 540.0 {
+                    // Short streaks follow the tangent of the incoming arc.
+                    let length: f32 = 1.0 + pull * 9.0
+                    let dx: f32 = (px - 480.0 + (py - 270.0) * spin) * 0.0056
+                    let dy: f32 = (py - 270.0 - (px - 480.0) * spin) * 0.0056
+                    let j: f32 = 0.0
+                    while j < length && px > 0.0 && px < 960.0 && py > 0.0 && py < 540.0 {
+                        let idx: u64 = px.to_u64() + py.to_u64() * FB_W
+                        if f[OFF_ZBUF + idx] < 0.002 { u[idx] = add_glow_rgba(u[idx], color, light * (1.0 - j / length)) }
+                        px += dx; py += dy; j += 1.0
+                    }
+                }
+            }
+        }
+        i += 10
+    }
+}

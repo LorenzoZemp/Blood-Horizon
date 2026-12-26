@@ -1,5 +1,9 @@
 namespace blood_horizon
 
+pub fn lane_limit(offset: f32) -> f32 {
+    sqrt_f32(374.0 * 374.0 - offset * offset)
+}
+
 @overflow(wrap)
 priv fn road_coord(idx: u32) -> f32 {
     if idx < 8 { -352.0 + idx.to_f32() * 44.0 } else { 44.0 + (idx - 8).to_f32() * 44.0 }
@@ -322,6 +326,11 @@ pub fn build_world(mut f: [f32], mut u: [u32]) {
             }
             let bcx: f32 = block_coord(bx_i)
             let bcz: f32 = block_coord(bz_i)
+            // Keep the corners of every plot inland, including the towers.
+            if bcx * bcx + bcz * bcz > 360.0 * 360.0 {
+                bz_i += 1
+                continue
+            }
             let ring_dist: f32 = max_f32(abs_f32(bcx), abs_f32(bcz))
             if ring_dist < 130.0 {
                 let inner: bool = ring_dist < 80.0
@@ -414,21 +423,7 @@ pub fn build_world(mut f: [f32], mut u: [u32]) {
         bx_i += 1
     }
 
-    // === 4) 36 WARM LAYERED LIMESTONE COASTAL CLIFFS & MOLTEN CORE ===
-    let cr: u64 = 0
-    while cr < 37 {
-        let is_core: bool = cr == 36
-        let a: f32 = (cr.to_f32() / 36.0) * TAU
-        let rr: f32 = 445.0 + (cr % 3).to_f32() * 34.0
-        let sz2: f32 = if is_core { 130.0 } else { (24.0 + (cr % 4).to_f32() * 7.5) * 2.0 }
-        let ht: f32 = if is_core { 62.0 } else { 14.0 + (cr % 3).to_f32() * 10.0 }
-        add_bldg(mut f, bl_cur, if is_core { 0.0 } else { cos_f32(a) * rr }, if is_core { -44.0 } else { -2.0 }, if is_core { 0.0 } else { sin_f32(a) * rr }, sz2, ht, sz2, if is_core { BK_CORE } else { BK_CRUST }, if is_core { pack_rgba(255, 128, 22) } else { pack_rgba(182, 166, 142) }, if is_core { pack_rgba(255, 244, 168) } else { pack_rgba(142, 128, 108) }, if is_core { 999 } else { cr.to_u32() + 17 })
-        bl_cur += 1
-        cr += 1
-    }
-
-    // === 5) 640 EVENLY-SPACED, NON-OVERLAPPING LANE-FOLLOWING VEHICLES ===
-    // 16 roads x 2 axes x 2 dirs x 10 cars/lane = 640 vehicles at ~70m uniform spacing!
+    // Each traffic lane spans a chord of the island, ending at the beach.
     let r_i: u32 = 0
     while r_i < 16 {
         let rc: f32 = road_coord(r_i)
@@ -442,8 +437,8 @@ pub fn build_world(mut f: [f32], mut u: [u32]) {
                 let phase_off: f32 = ((r_i * 19 + ax * 31 + d_i * 13) % 50).to_f32()
                 let k: u32 = 0
                 while k < 10 {
-                    let along: f32 = -345.0 + k.to_f32() * 70.0 + phase_off * 0.55
-                    if along > 348.0 { along -= 696.0 }
+                    let reach: f32 = lane_limit(lane)
+                    let along: f32 = reach * ((k.to_f32() + phase_off * 0.018) * 0.2 - 1.0)
                     let vx: f32 = if ax == 0 { along } else { lane }
                     let vz: f32 = if ax == 0 { lane } else { along }
                     let vid: u32 = vh_cur.to_u32()
@@ -490,7 +485,8 @@ pub fn build_world(mut f: [f32], mut u: [u32]) {
                 while k < 33 {
                     let r1: f32 = state_rand(mut f); let r2: f32 = state_rand(mut f)
                     let raw_a: f32 = if k < 30 { -342.0 + k.to_f32() * 23.5 + (-3.0 + r1 * 6.0) } else { -280.0 + (k - 30).to_f32() * 280.0 + (-40.0 + r1 * 80.0) }
-                    let (px, pz) = swap_xz(ax == 0, clear_intersection_1d(raw_a), rc + side)
+                    let along: f32 = clear_intersection_1d(raw_a * lane_limit(rc + side) / 352.0)
+                    let (px, pz) = swap_xz(ax == 0, along, rc + side)
                     let ck_s: u32 = if k < 30 { CK_PED } else { CK_DOG }
                     add_crowd(mut f, cr_cur, px, pz, ck_s, r2 * TAU, crowd_col(ck_s, cr_cur), home_ax)
                     cr_cur += 1; k += 1
@@ -527,14 +523,13 @@ pub fn build_world(mut f: [f32], mut u: [u32]) {
             col_w = crowd_col(ck_w, dt_i + 2)
         } else {
             let bc_i: u64 = ci_w - 1238
-            let side: u32 = (bc_i % 4).to_u32()
-            let along: f32 = -340.0 + state_rand(mut f) * 680.0
-            let b_dist: f32 = (if (side & 1) == 0 { 1.0 } else { -1.0 }) * (376.0 + state_rand(mut f) * 14.0)
-            let (bx_b, bz_b) = swap_xz(side < 2, b_dist, along)
-            px = bx_b; pz = bz_b
+            let a: f32 = bc_i.to_f32() * (TAU / 100.0)
+            px = cos_f32(a) * CITY_R
+            pz = sin_f32(a) * CITY_R
             ck_w = if bc_i < 60 { CK_PED } else if bc_i < 85 { CK_GOOSE } else { CK_DOG }
             col_w = if ck_w == CK_DOG { pack_rgba(218, 168, 92) } else { crowd_col(ck_w, bc_i + 5) }
         }
+        if px * px + pz * pz > CITY_R * CITY_R { px *= 0.70; pz *= 0.70 }
         add_crowd(mut f, cr_cur, px, pz, ck_w, state_rand(mut f) * TAU, col_w, 3.0)
         cr_cur += 1; ci_w += 1
     }
@@ -547,7 +542,6 @@ pub fn build_world(mut f: [f32], mut u: [u32]) {
     f[ST_CROWD_COUNT] = cr_cur.to_f32()
     f[ST_DYN_CURSOR] = 1200.0
     f[ST_ACTIVE_PTS] = 1200.0
-    f[ST_ACC_COUNT] = 1200.0
 
     // Guarantee zero pedestrians or animals spawn clipping inside any building, car, or prop!
     enforce_initial_crowd_clearance(mut f, cr_cur, bl_cur, vh_cur, pr_cur)

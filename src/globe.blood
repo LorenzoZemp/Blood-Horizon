@@ -1,0 +1,60 @@
+namespace blood_horizon
+
+// The chart has no corners. Movement and traffic stay on land.
+pub fn limit_disc(x: f32, z: f32, radius: f32) -> (f32, f32) {
+    let d2: f32 = x * x + z * z
+    if d2 <= radius * radius { return (x, z) }
+    let k: f32 = radius / sqrt_f32(d2)
+    (x * k, z * k)
+}
+
+// The city is a single stereographic chart. Rotate the sphere so that the
+// camera target is at the pole, then pitch the camera toward the horizon.
+// Zooming out straightens the view until the whole planet fits in frame.
+@overflow(wrap)
+pub fn place_camera(mut f: [f32]) {
+    if f.len() < 256 { return }
+    let d: f32 = f[ST_CAM_DIST]
+    let x: f32 = f[ST_CAM_X] + f[ST_SHAKE_X] * (0.18 + f[ST_RADIUS] * 0.08)
+    let z: f32 = f[ST_CAM_Z] + f[ST_SHAKE_Y] * (0.18 + f[ST_RADIUS] * 0.08)
+    let pitch: f32 = CAM_COS_P * (1.0 - smoothstep_f32(125.0, 798.0, d))
+    if f[ST_PHASE] == PHASE_SWEEP.to_f32() { pitch *= 1.0 - smoothstep_f32(0.0, 1.6, f[ST_PHASE_T]) }
+    if f[ST_PHASE] == PHASE_IMPLODE.to_f32() { pitch = 0.0 }
+    let down: f32 = sqrt_f32(1.0 - pitch * pitch)
+    let s: f32 = 1.0 / (1.0 + (x * x + z * z) / (4.0 * PLANET_R * PLANET_R))
+    f[ST_RC_X] = x; f[ST_RC_Z] = z
+    f[ST_RC_SCALE] = s
+    f[ST_RC_SIN] = down; f[ST_RC_COS] = pitch
+    f[ST_RC_D] = d * lerp_f32(s, 1.0, smoothstep_f32(60.0, 490.0, d))
+    // Tangent-plane eye for culling, foreground fading and face lighting.
+    f[ST_RC_CX] = x
+    f[ST_RC_CY] = d * down
+    f[ST_RC_CZ] = z + d * pitch
+}
+
+// The same mapping is used for mesh vertices, particles, culling and shadows.
+// sag is the distance below the tangent plane. Height is along the local normal.
+@overflow(wrap)
+pub fn to_cam_space(f: [f32], wx: f32, wy: f32, wz: f32) -> (f32, f32, f32) {
+    if f.len() < 256 { return (0.0, 0.0, 0.0) }
+    let dx: f32 = wx - f[ST_RC_X]
+    let dz: f32 = wz - f[ST_RC_Z]
+    let cp: f32 = f[ST_RC_COS]; let sp: f32 = f[ST_RC_SIN]
+    let s: f32 = 1.0 / (1.0 + (wx * wx + wz * wz) / (4.0 * PLANET_R * PLANET_R))
+    let sag: f32 = (dx * dx + dz * dz) * s * f[ST_RC_SCALE] / (2.0 * PLANET_R)
+    let h: f32 = wy * s
+    let k: f32 = 1.0 + h / PLANET_R
+    let x: f32 = (dx * s + f[ST_RC_X] * sag / (2.0 * PLANET_R)) * k
+    let y: f32 = h - sag * k
+    let z: f32 = (dz * s + f[ST_RC_Z] * sag / (2.0 * PLANET_R)) * k
+    (x, y * cp - z * sp, f[ST_RC_D] - z * cp - y * sp)
+}
+
+// Invert the rotation after intersecting the camera ray with the sphere.
+pub fn surface_coords(x: f32, y: f32, z: f32, cx: f32, cz: f32, sc: f32) -> (f32, f32) {
+    let ax: f32 = cx / (2.0 * PLANET_R)
+    let az: f32 = cz / (2.0 * PLANET_R)
+    let k: f32 = sc + ((sc - 0.5) * y - (ax * x + az * z) * sc) / PLANET_R
+    let inv: f32 = 1.0 / max_f32(0.001, k)
+    (cx + (x + ax * y) * inv, cz + (z + az * y) * inv)
+}

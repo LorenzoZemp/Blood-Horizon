@@ -50,8 +50,8 @@ priv fn sample_blood_bilinear(f: [f32], wx: f32, wz: f32) -> f32 {
     top + (bot - top) * tz
 }
 
-// Packed RGB render palettes: 0..5 flw, 5..9 flw2, 9..12 tl_on, 12..15 tl_off, 15..28 ftn, 28..44 pbox, 44..47 spew, 47..55 sky, 55..90 bbox
-const R_PAL: [u8; 270] = [
+// Packed RGB render palettes: 0..5 flw, 5..9 flw2, 9..12 tl_on, 12..15 tl_off, 15..28 ftn, 28..44 pbox, 44..48 fog, 48..83 bbox
+const R_PAL: [u8; 249] = [
     244, 118, 126, 252, 228, 108, 248, 168, 206, 196, 154, 236, 252, 248, 236, 248, 224, 108,
     244, 126, 136, 248, 174, 208, 252, 248, 236, 255, 52, 58, 255, 206, 52, 58, 255, 112,
     72, 22, 24, 76, 62, 22, 22, 68, 34, 238, 230, 214, 142, 232, 250, 68, 196, 238,
@@ -59,14 +59,13 @@ const R_PAL: [u8; 270] = [
     138, 92, 56, 222, 182, 134, 202, 28, 34, 236, 36, 42, 196, 138, 78, 168, 112, 58,
     78, 82, 88, 62, 66, 72, 218, 224, 234, 202, 208, 218, 250, 244, 234, 232, 224, 212,
     182, 188, 196, 182, 188, 196, 182, 122, 62, 156, 98, 48, 168, 224, 255, 148, 214, 252,
-    248, 212, 92, 232, 92, 86, 255, 212, 86, 112, 206, 255, 92, 198, 96, 82, 184, 255,
-    218, 98, 48, 52, 6, 16, 4, 3, 10, 196, 238, 255, 248, 186, 108, 168, 20, 32,
-    22, 5, 16, 248, 244, 236, 164, 224, 248, 168, 72, 58, 154, 62, 48, 116, 52, 42,
-    128, 74, 42, 116, 66, 36, 255, 240, 184, 218, 206, 188, 196, 182, 162, 248, 242, 228,
-    255, 240, 170, 164, 232, 255, 182, 188, 196, 154, 160, 168, 122, 74, 44, 112, 66, 38,
-    72, 64, 76, 72, 76, 84, 68, 78, 92, 58, 66, 78, 104, 182, 96, 88, 154, 82,
-    196, 112, 92, 176, 96, 78, 74, 82, 96, 78, 86, 98, 64, 70, 82, 248, 214, 96,
-    148, 224, 250, 116, 198, 232, 188, 194, 204, 156, 162, 172, 176, 182, 192, 148, 154, 164,
+    248, 212, 92, 232, 92, 86, 196, 238, 255, 248, 186, 108, 168, 20, 32, 22, 5, 16,
+    248, 244, 236, 164, 224, 248, 168, 72, 58, 154, 62, 48, 116, 52, 42, 128, 74, 42,
+    116, 66, 36, 255, 240, 184, 218, 206, 188, 196, 182, 162, 248, 242, 228, 255, 240, 170,
+    164, 232, 255, 182, 188, 196, 154, 160, 168, 122, 74, 44, 112, 66, 38, 72, 64, 76,
+    72, 76, 84, 68, 78, 92, 58, 66, 78, 104, 182, 96, 88, 154, 82, 196, 112, 92,
+    176, 96, 78, 74, 82, 96, 78, 86, 98, 64, 70, 82, 248, 214, 96, 148, 224, 250,
+    116, 198, 232, 188, 194, 204, 156, 162, 172, 176, 182, 192, 148, 154, 164,
 ]
 // Vertical cylinder stacks in 0.02m units (u8!): 0..8=FOUNTAIN, 8..11=CAFE, 11..13=HYDRANT
 const FTN_G: [u8; 52] = [
@@ -112,8 +111,8 @@ const SH_T: [u8; 18] = [
 const TREE_CI: [u8; 4] = [0, 1, 2, 2]
 
 @overflow(wrap)
-priv fn lerp_sky(chaos: f32, o: u64) -> u32 {
-    let k: u64 = 47 + o
+priv fn fog_color(chaos: f32) -> u32 {
+    let k: u64 = 44
     if chaos < 0.42 { lerp_rgba(rgb_at(R_PAL, k), rgb_at(R_PAL, k + 1), chaos / 0.42) }
     else if chaos < 0.78 { lerp_rgba(rgb_at(R_PAL, k + 1), rgb_at(R_PAL, k + 2), (chaos - 0.42) / 0.36) }
     else { lerp_rgba(rgb_at(R_PAL, k + 2), rgb_at(R_PAL, k + 3), (chaos - 0.78) / 0.22) }
@@ -178,7 +177,7 @@ const BBOX_M: [u8; 105] = [
 ]
 @overflow(wrap)
 priv fn bbox_col(id: u8, c1: u32, c2: u32) -> u32 {
-    if id >= 9 { return rgb_at(R_PAL, 55 + ((id - 9).to_u64() % 35)) }
+    if id >= 9 { return rgb_at(R_PAL, 48 + ((id - 9).to_u64() % 35)) }
     match id {
         0 => c1,
         1 => c2,
@@ -262,7 +261,7 @@ priv fn blocks_hole(f: [f32], b: u64) -> bool {
     let kind: u32 = f[b + BF_KIND].to_u32()
     let dz: f32 = f[b + BF_Z] - f[ST_HZ]
     let r: f32 = f[ST_RADIUS]
-    if kind > BK_SKYSCRAPER || dz <= r * 0.28 { return false }
+    if dz <= r * 0.28 { return false }
     let cam_dz: f32 = f[ST_RC_CZ] - f[ST_HZ]
     let half_d: f32 = f[b + BF_D] * 0.5
     let height: f32 = f[b + BF_Y] + f[b + BF_H] * (if kind == BK_HOUSE { 1.54 } else { 1.0 })
@@ -308,24 +307,15 @@ priv fn in_vis(ox: f32, oz: f32, x0: f32, x1: f32, z0: f32, z1: f32, pad: f32) -
     ox >= x0 - pad && ox <= x1 + pad && oz >= z0 - pad && oz <= z1 + pad
 }
 
-/// Exact-match analytical ground shader for the 15×15 Mega-City Island (lazy Z terms + hoisted SWAR doom tint!).
+// Streets, park and coast are painted directly in the sphere's chart.
 @overflow(wrap)
-priv fn shade_ground_px(
-    wx: f32,
-    wz: f32,
-    awz: f32,
-    dz_r: f32,
-    elapsed: f32,
-    chaos: f32,
-    doom_ki: u32,
-    cz1: f32,
-    cz2: f32,
-) -> u32 {
+priv fn shade_ground_px(wx: f32, wz: f32, elapsed: f32) -> u32 {
+    let awz: f32 = abs_f32(wz)
     let awx: f32 = abs_f32(wx)
     let dist_c: f32 = 0.0
-    if awx > 312.0 || awz > 312.0 {
+    if wx * wx + wz * wz > 366.0 * 366.0 {
         dist_c = sqrt_f32(wx * wx + wz * wz)
-        let island_d: f32 = max_f32(awx, awz) * 0.84 + dist_c * 0.16
+        let island_d: f32 = dist_c + 6.0 * sin_fast(wx * 0.038) * sin_fast(wz * 0.06)
         if island_d > 374.0 {
             if island_d < 394.0 { return pack_rgba(242, 224, 178) }
             if island_d < 398.0 { return pack_rgba(196, 172, 128) }
@@ -389,6 +379,7 @@ priv fn shade_ground_px(
             }
         }
     } else {
+        let dz_r: f32 = road_dist_1d(wz)
         let dx_r: f32 = road_dist_1d(wx)
         let rx: bool = dx_r < ROAD_HALF
         let rz: bool = dz_r < ROAD_HALF
@@ -483,17 +474,6 @@ priv fn shade_ground_px(
         }
     }
 
-    if doom_ki < 256 {
-        let rb_d: u32 = (((c & 0x00FF_00FF) * doom_ki) >> 8) & 0x00FF_00FF
-        let g_d: u32 = (((c & 0x0000_FF00) * doom_ki) >> 8) & 0x0000_FF00
-        c = 0xFF00_0000 | rb_d | g_d
-        if chaos > 0.62 {
-            let crack: f32 = abs_f32(sin_fast(wx * 0.14 + cz1) * cz2)
-            if crack < (chaos - 0.58) * 0.18 {
-                c = lerp_rgba(c, pack_rgba(255, 118, 24), 0.85)
-            }
-        }
-    }
     c
 }
 
@@ -504,34 +484,57 @@ priv fn kerr_rim_color(beam: f32, chaos: f32, base: f32, ch_w: f32, hi_cut: f32,
 }
 
 @overflow(wrap)
-priv fn render_raycast_ground(
-    mut u: [u32],
-    mut f: [f32],
-    top_c: u32,
-    bot_c: u32,
-    atmo_tint: u32,
-    cam_x: f32,
-    cam_y: f32,
-    cam_z: f32,
-    cam_dist: f32,
-    hx: f32,
-    hz: f32,
-    hr: f32,
-    gulp: f32,
-    chaos: f32,
-    elapsed: f32,
-    is_title: bool,
-) {
+pub fn sky_pixel(sky: u32, idx: u64, disc: f32) -> u32 {
+    let h: u32 = hash_u32(idx.to_u32())
+    let glow: f32 = 1.0 / (1.0 - disc * 0.00017)
+    if (h & 1023) == 1 { return lerp_rgba(sky, pack_rgba(244, 240, 255), 0.36 + (h >> 24).to_f32() * 0.0024) }
+    lerp_rgba(sky, pack_rgba(91, 183, 253), glow * glow)
+}
+
+@overflow(wrap)
+priv fn planet_pixel(wx: f32, wz: f32, t: f32) -> u32 {
+    let n: f32 = noise2_f32(915, wx * 0.006, wz * 0.006) + noise2_f32(456, wx * 0.021, wz * 0.021) * 0.42 + noise2_f32(615, wx * 0.064, wz * 0.064) * 0.18
+    let land: u32 = if n > 0.55 { pack_rgba(130, 179, 108) } else if n > 0.2 { pack_rgba(58, 155, 127) } else if n > 0.14 { pack_rgba(232, 205, 147) } else if n > 0.05 { pack_rgba(38, 174, 202) } else { lerp_rgba(pack_rgba(15, 51, 124), pack_rgba(18, 124, 187), n + 0.87) }
+    let cloud: f32 = noise2_f32(39, wx * 0.009 + 0.045 * t, wz * 0.028 + n * 0.72)
+    lerp_rgba(land, pack_rgba(230, 250, 255), smoothstep_f32(0.36, 0.83, cloud) * 0.76)
+}
+
+@overflow(wrap)
+priv fn light_globe(color: u32, x: f32, z: f32, root: f32, night: f32) -> u32 {
+    let rim: f32 = max_f32(0.0, 1.0 - root / PLANET_R)
+    if night <= 0.0 && rim <= 0.5 { return color }
+    let sun: f32 = clamp_f32(0.97 - (x + z) * 0.00085 - rim * 0.52, 0.34, 1.0)
+    let c: u32 = scale_rgba(color, 1.0 - night * (1.0 - sun))
+    lerp_rgba(c, pack_rgba(143, 222, 255), rim * rim * rim)
+}
+
+@overflow(wrap)
+priv fn render_raycast_ground(mut u: [u32], mut f: [f32]) {
     if u.len() < FB_PIXELS || f.len() < OFF_ZBUF + FB_PIXELS { return }
+    let cam_x: f32 = f[ST_RC_X]; let cam_z: f32 = f[ST_RC_Z]
+    let cam_dist: f32 = f[ST_RC_D]
+    let sp: f32 = f[ST_RC_SIN]; let cp: f32 = f[ST_RC_COS]
+    let sc: f32 = f[ST_RC_SCALE]
+    let phase: u32 = f[ST_PHASE].to_u32()
+    let hx: f32 = f[ST_HX]; let hz: f32 = f[ST_HZ]
+    let hr: f32 = f[ST_RADIUS]
+    let gulp: f32 = f[ST_GULP]
+    let chaos: f32 = f[ST_CHAOS]
+    let elapsed: f32 = f[ST_ELAPSED]
     let inv_f: f32 = 1.0 / CAM_FOCAL
+    let surface: f32 = if phase == PHASE_IMPLODE { 1.0 } else if phase == PHASE_SWEEP { smoothstep_f32(0.24, 3.55, f[ST_PHASE_T]) } else { 0.0 }
+    let pull: f32 = 1.0 / (1.0 - 0.78 * surface)
+    let road_c: f32 = pull * cos_f32(surface * 1.06)
+    let road_s: f32 = pull * sin_f32(surface * 1.06)
     let r_hole: f32 = hr * (1.0 + clamp_f32(gulp, 0.0, 0.45) * 0.10)
+    let pit: f32 = r_hole * 2.4
     let r_hole2: f32 = r_hole * r_hole
     let r_void_in2: f32 = (r_hole * 0.76) * (r_hole * 0.76)
     let inv_rhole: f32 = 1.0 / max_f32(0.05, r_hole)
     let r_lens_w: f32 = r_hole * (2.65 + chaos * 0.35)
     let r_lens_w2: f32 = r_lens_w * r_lens_w
     let inv_lens_span: f32 = 1.0 / max_f32(0.1, r_lens_w - r_hole)
-    let shimmer_w: f32 = clamp_f32(r_hole * 0.048, 0.10, 0.38)
+    let shimmer_w: f32 = max_f32(0.1, r_hole * (0.048 + chaos * 0.035))
     let inv_shim_w: f32 = 1.0 / max_f32(0.025, shimmer_w)
     let r_shim: f32 = r_hole + shimmer_w
     let r_shim2: f32 = r_shim * r_shim
@@ -540,81 +543,57 @@ priv fn render_raycast_ground(
     let inv_sheen_span: f32 = 1.0 / max_f32(0.08, sheen_w - r_hole)
     let void_c: u32 = pack_rgba(3, 1, 7)
     let abyss_inner: u32 = pack_rgba(16, 4, 28)
-    let doom_ki: u32 = if chaos > 0.25 {
-        ((1.0 - smoothstep_f32(0.25, 0.95, chaos) * 0.3456) * 256.0 + 0.5).to_u32()
-    } else { 256 }
-
     let bld_min_x: f32 = f[ST_BLD_MIN_X]
     let bld_max_x: f32 = f[ST_BLD_MAX_X]
     let bld_min_z: f32 = f[ST_BLD_MIN_Z]
     let bld_max_z: f32 = f[ST_BLD_MAX_Z]
-    let has_any_blood: bool = !is_title && bld_min_x <= bld_max_x
-    let atmo_rb: u32 = atmo_tint & 0x00FF_00FF
-    let atmo_g: u32 = atmo_tint & 0x0000_FF00
-
+    let has_any_blood: bool = phase == PHASE_PLAY && bld_min_x <= bld_max_x
+    let k: f32 = cam_dist * (cam_dist + 2.0 * PLANET_R * sp)
+    let night: f32 = smoothstep_f32(110.0, 455.0, cam_dist)
     let sy: u64 = 0
     let row_off: u64 = 0
     while sy < FB_H {
         let cy_n: f32 = (270.0 - sy.to_f32()) * inv_f
-        let ry: f32 = cy_n * CAM_COS_P - CAM_SIN_P
-        let rz: f32 = -cy_n * CAM_SIN_P - CAM_COS_P
-        if ry >= -0.015 {
-            let sky_t: f32 = clamp_f32(sy.to_f32() / 172.8, 0.0, 1.0)
-            let sc: u32 = lerp_rgba(top_c, bot_c, sky_t)
-            let sx: u64 = 0
-            while sx < FB_W {
-                let idx: u64 = row_off + sx
-                if f[OFF_ZBUF + idx] == 0.0 {
-                    u[idx] = sc
-                }
-                sx += 1
-            }
-        } else {
-            let t: f32 = -cam_y / ry
-            let inv_t: f32 = 1.0 / t
-            let inv_t_void: f32 = 1.0 / (t + r_hole * 2.4)
-            let wz: f32 = cam_z + rz * t
-            let dz_h: f32 = wz - hz
-            let dz_h2: f32 = dz_h * dz_h
-            let row_near_lens: bool = dz_h2 < r_lens_w2
-            let lens_half_x: f32 = if row_near_lens { sqrt_f32(r_lens_w2 - dz_h2) } else { -1.0 }
-            let fog_t: f32 = clamp_f32((t - cam_dist * 1.05) / (cam_dist * 2.4), 0.0, if chaos > 0.28 { 0.44 } else { 0.30 })
-            let fog_ki: u32 = if fog_t > 0.02 { (fog_t * 256.0 + 0.5).to_u32() } else { 0 }
-            let fog_ik: u32 = 256 - fog_ki
-            let wx_step: f32 = inv_f * t
-            let wx: f32 = cam_x - 480.0 * wx_step
-
-            let r_awz: f32 = abs_f32(wz)
-            let r_dz_r: f32 = if r_awz >= 35.0 { road_dist_1d(wz) } else { 100.0 }
-            let r_cz1: f32 = if chaos > 0.62 { sin_fast(wz * 0.08) * 1.8 } else { 0.0 }
-            let r_cz2: f32 = if chaos > 0.62 { sin_fast(wz * 0.13 + HALF_PI) } else { 0.0 }
-            let row_blood: bool = has_any_blood && (row_near_lens || (wz >= bld_min_z && wz <= bld_max_z))
-
-            let sx: u64 = 0
-            while sx < FB_W {
-                let idx: u64 = row_off + sx
-                let cur_iz: f32 = f[OFF_ZBUF + idx]
-                if cur_iz >= inv_t {
-                    wx += wx_step
-                    sx += 1
-                    continue
-                }
+        let ry: f32 = cy_n * cp - sp
+        let rz: f32 = -cy_n * sp - cp
+        let b: f32 = cam_dist - PLANET_R * ry
+        let row_disc: f32 = b * b - k * (1.0 + cy_n * cy_n)
+        let sky: u32 = lerp_rgba(pack_rgba(90, 161, 217), pack_rgba(7, 6, 24), night)
+        let sx: u64 = 0
+        while sx < FB_W {
+            let idx: u64 = row_off + sx
+            let rx: f32 = (sx.to_f32() - 480.0) * inv_f
+            let cur_iz: f32 = f[OFF_ZBUF + idx]
+            let disc: f32 = row_disc - k * rx * rx
+            if disc < 0.0 {
+                if cur_iz == 0.0 { u[idx] = sky_pixel(sky, idx, disc) }
+            } else {
+                // Use the near root in rationalized form at street height.
+                let root: f32 = sqrt_f32(disc)
+                let inv_t: f32 = (b + root) / k
+                if cur_iz >= inv_t { sx += 1; continue }
+                let t: f32 = 1.0 / inv_t
+                let x: f32 = rx * t
+                let y: f32 = sp * cam_dist + t * ry
+                let z: f32 = cp * cam_dist + t * rz
+                let (wx, wz) = surface_coords(x, y, z, cam_x, cam_z, sc)
+                let inv_t_void: f32 = 1.0 / (t + pit)
+                let dz_h: f32 = wz - hz
                 let in_void: bool = false
-                let lensed: bool = false
                 let eval_wx: f32 = wx
                 let eval_wz: f32 = wz
                 let d2_h_cur: f32 = r_lens_w2 + 1.0
                 let d_h_cur: f32 = 0.0
                 let dx_h_cur: f32 = wx - hx
-                if abs_f32(dx_h_cur) < lens_half_x {
-                    d2_h_cur = dx_h_cur * dx_h_cur + dz_h2
+                if abs_f32(dx_h_cur) < r_lens_w {
+                    d2_h_cur = dx_h_cur * dx_h_cur + dz_h * dz_h
                     if d2_h_cur < r_hole2 {
                         in_void = true
                         if cur_iz < inv_t_void {
                             let vc: u32 = void_c
                             if d2_h_cur > r_void_in2 {
                                 let rn: f32 = sqrt_f32(d2_h_cur) * inv_rhole
-                                let beam: f32 = kerr_doppler(dz_h, dx_h_cur, elapsed)
+                                let beam: f32 = kerr_doppler(dz_h, dx_h_cur, elapsed) + 0.28 * chaos
                                 let throat_t: f32 = smoothstep_f32(0.76, 1.0, rn)
                                 vc = lerp_rgba(void_c, abyss_inner, throat_t * throat_t * (0.28 + beam * 0.42))
                                 let rn_cut: f32 = if hr < 2.2 { 0.85 } else { 0.935 }
@@ -641,20 +620,25 @@ priv fn render_raycast_ground(
                         let r_scale: f32 = 1.0 + bend
                         eval_wx = hx + rx_l * r_scale
                         eval_wz = hz + rz_l * r_scale
-                        lensed = true
                     }
                 }
                 if !in_void {
-                    let col: u32 = if !lensed {
-                        shade_ground_px(eval_wx, eval_wz, r_awz, r_dz_r, elapsed, chaos, doom_ki, r_cz1, r_cz2)
-                    } else {
-                        let l_awz: f32 = abs_f32(eval_wz)
-                        let l_dz_r: f32 = if l_awz >= 35.0 { road_dist_1d(eval_wz) } else { 100.0 }
-                        let l_cz1: f32 = if chaos > 0.62 { sin_fast(eval_wz * 0.08) * 1.8 } else { 0.0 }
-                        let l_cz2: f32 = if chaos > 0.62 { sin_fast(eval_wz * 0.13 + HALF_PI) } else { 0.0 }
-                        shade_ground_px(eval_wx, eval_wz, l_awz, l_dz_r, elapsed, chaos, doom_ki, l_cz1, l_cz2)
+                    // Streets spiral in with the city. Reveal the underlying
+                    // globe from the coast inward, leaving the hole in place.
+                    let reveal: f32 = if surface > 0.0 { smoothstep_f32(0.0, 0.30, surface - 0.70 * root / PLANET_R) } else { 0.0 }
+                    let col: u32 = 0
+                    if reveal < 1.0 {
+                        let gx: f32 = eval_wx; let gz: f32 = eval_wz
+                        if surface > 0.0 {
+                            gx = hx + (eval_wx - hx) * road_c + (eval_wz - hz) * road_s
+                            gz = hz + (eval_wz - hz) * road_c - (eval_wx - hx) * road_s
+                        }
+                        col = shade_ground_px(gx, gz, elapsed)
                     }
-                    if row_blood && eval_wx >= bld_min_x && eval_wx <= bld_max_x && eval_wz >= bld_min_z && eval_wz <= bld_max_z {
+                    if reveal > 0.0 {
+                        col = lerp_rgba(col, planet_pixel(eval_wx, eval_wz, elapsed), reveal)
+                    }
+                    if has_any_blood && eval_wx >= bld_min_x && eval_wx <= bld_max_x && eval_wz >= bld_min_z && eval_wz <= bld_max_z {
                         let bval: f32 = sample_blood_bilinear(f, eval_wx, eval_wz)
                         if bval > 0.20 {
                             let s1: f32 = sin_fast(eval_wx * 1.25 + sin_fast(eval_wz * 1.15 + HALF_PI) * 2.2) * sin_fast(eval_wz * 1.30 - sin_fast(eval_wx * 1.10) * 2.0 + HALF_PI)
@@ -689,7 +673,7 @@ priv fn render_raycast_ground(
                             let dr: f32 = d_h_cur - r_hole
                             let u_s: f32 = clamp_f32(1.0 - dr * inv_shim_w, 0.0, 1.0)
                             let u3: f32 = u_s * u_s * u_s
-                            let beam_g: f32 = kerr_doppler(dz_h, dx_h_cur, elapsed)
+                            let beam_g: f32 = kerr_doppler(dz_h, dx_h_cur, elapsed) + 0.42 * chaos
                             col = lerp_rgba(col, pack_rgba(6, 2, 14), u3 * 0.68)
                             if beam_g > 0.01 {
                                 let final_rim: u32 = kerr_rim_color(beam_g, chaos, 0.28, 0.50, 0.56, 1.4)
@@ -697,17 +681,14 @@ priv fn render_raycast_ground(
                             }
                         }
                     }
-                    if fog_ki > 0 {
-                        let rb_f: u32 = (((col & 0x00FF_00FF) * fog_ik + atmo_rb * fog_ki) >> 8) & 0x00FF_00FF
-                        let g_f: u32 = (((col & 0x0000_FF00) * fog_ik + atmo_g * fog_ki) >> 8) & 0x0000_FF00
-                        col = 0xFF00_0000 | rb_f | g_f
-                    }
-                    u[idx] = col
+                    col = light_globe(col, x, z, root, night)
+                    // Alpha zero identifies uncovered ground for contact shadows.
+                    // The grade pass always writes opaque pixels to the display.
+                    u[idx] = col & 0x00FF_FFFF
                     f[OFF_ZBUF + idx] = inv_t
                 }
-                wx += wx_step
-                sx += 1
             }
+            sx += 1
         }
         row_off += FB_W
         sy += 1
@@ -717,8 +698,7 @@ priv fn render_raycast_ground(
 @overflow(wrap)
 priv fn draw_shadow_ellipse(mut u: [u32], f: [f32], ox: f32, oz: f32, rad: f32) {
     if u.len() < FB_PIXELS || f.len() < OFF_ZBUF + FB_PIXELS { return }
-    let cam_x: f32 = f[ST_RC_CX]; let cam_y: f32 = f[ST_RC_CY]; let cam_z: f32 = f[ST_RC_CZ]
-    let (cx, cy, cz) = to_cam_space(ox + rad * 0.34, 0.0, oz + rad * 0.24, cam_x, cam_y, cam_z)
+    let (cx, cy, cz) = to_cam_space(f, ox + rad * 0.34, 0.0, oz + rad * 0.24)
     if cz < 0.8 { return }
     let inv_z: f32 = CAM_FOCAL / cz
     let rx_f: f32 = rad * 1.04 * inv_z
@@ -730,7 +710,6 @@ priv fn draw_shadow_ellipse(mut u: [u32], f: [f32], ox: f32, oz: f32, rad: f32) 
     if sx_c + rx < 0 || sx_c - rx >= 960 || sy_c + ry < 0 || sy_c - ry >= 540 { return }
     let inv_rx2: f32 = 1.0 / max_f32(1.0, (rx * rx).to_f32())
     let inv_ry2: f32 = 1.0 / max_f32(1.0, (ry * ry).to_f32())
-    let inv_f_s: f32 = 1.0 / CAM_FOCAL
     let sh_tint: u32 = pack_rgba(36, 54, 86)
     let dy_start: i32 = if sy_c - ry < 0 { -sy_c } else { -ry }
     let dy_end: i32 = if sy_c + ry >= 540 { 539 - sy_c } else { ry }
@@ -739,10 +718,6 @@ priv fn draw_shadow_ellipse(mut u: [u32], f: [f32], ox: f32, oz: f32, rad: f32) 
     let dy: i32 = dy_start
     while dy <= dy_end {
         let py_s: i32 = sy_c + dy
-        let cy_ns: f32 = (270.0 - py_s.to_f32()) * inv_f_s
-        let ry_gs: f32 = cy_ns * CAM_COS_P - CAM_SIN_P
-        let inv_tg: f32 = if ry_gs < -0.015 { -ry_gs / cam_y } else { 0.0 }
-        let iz_tol: f32 = inv_tg * 0.002 + 0.00001
         let row: u64 = py_s.to_u64() * FB_W
         let dy_n: f32 = (dy * dy).to_f32() * inv_ry2
         let dx: i32 = dx_start
@@ -751,7 +726,7 @@ priv fn draw_shadow_ellipse(mut u: [u32], f: [f32], ox: f32, oz: f32, rad: f32) 
             if r2 <= 1.0 {
                 let idx: u64 = row + (sx_c + dx).to_u64()
                 // Only darken pure ground pixels (never buildings above ground, never inside carved pit!)
-                if abs_f32(f[OFF_ZBUF + idx] - inv_tg) <= iz_tol {
+                if (u[idx] >> 24) == 0 {
                     u[idx] = lerp_rgba(u[idx], sh_tint, (1.0 - r2 * r2) * 0.34)
                 }
             }
@@ -781,7 +756,8 @@ priv fn apply_outlines_and_grade(f: [f32], mut u: [u32], impact_flash: f32, time
         let ny: f32 = y.to_f32() * inv_hh - 1.0
         let ny2: f32 = ny * ny
         let row_v: f32 = 256.5 - vig_256 * ny2
-        let inner_y: bool = y >= 1 && y < FB_H - 1
+        // The fracture pass uses the hole's depth as an occlusion mask.
+        let inner_y: bool = y >= 1 && y < FB_H - 1 && f[ST_PHASE] != PHASE_IMPLODE.to_f32()
         let row_z: u64 = OFF_ZBUF + row
         let row_fb: u64 = OFF_FB + row
         let nx: f32 = -1.0
@@ -824,111 +800,11 @@ priv fn apply_outlines_and_grade(f: [f32], mut u: [u32], impact_flash: f32, time
 }
 
 @overflow(wrap)
-priv fn render_spew(f: [f32], mut u: [u32]) {
-    if f.len() < F_MEM_LEN || u.len() < U_MEM_LEN { return }
-    let black: u32 = pack_rgba(0, 0, 0)
-    let i: u64 = 0
-    while i < FB_PIXELS { u[OFF_FB + i] = black; i += 1 }
-    let x: u64 = 0
-    while x < FB_W {
-        let h: i32 = f[OFF_PILE + x].to_i32()
-        if h > 0 {
-            let y0: i32 = max_f32(0.0, (FB_H.to_i32() - h).to_f32()).to_i32()
-            let py: i32 = y0
-            while py < FB_H.to_i32() {
-                let d: u32 = (py - y0).to_u32()
-                let hv: u32 = hash_u32(x.to_u32() * 73 + py.to_u32() * 197)
-                let h7: u64 = (hv & 7).to_u64()
-                u[OFF_FB + py.to_u64() * FB_W + x] = if d < 4 { pack_rgba(255, 212, 218) } else if h7 < 3 { rgb_at(R_PAL, 44 + h7) } else { pack_rgba(148 + (hv & 47), 10 + (hv & 15), 22 + (hv & 15)) }
-                py += 1
-            }
-        }
-        x += 1
-    }
-    let pi: u64 = 0
-    while pi < 90000 {
-        let mk: u32 = meta_kind(u[OFF_PMETA + pi])
-        if mk == PK_SPEW_BLOOD || mk == PK_SPEW_ITEM {
-            let px: i32 = f[OFF_PX + pi].to_i32()
-            let py: i32 = f[OFF_PY + pi].to_i32()
-            if px >= 1 && px < 957 && py >= 1 && py < 537 {
-                let col: u32 = u[OFF_PCOL + pi]
-                let off: u64 = OFF_FB + py.to_u64() * FB_W + px.to_u64()
-                if mk == PK_SPEW_ITEM {
-                    let r_i: u64 = 0
-                    while r_i < 2 {
-                        let c_i: u64 = 0
-                        while c_i < 3 { u[off + r_i * FB_W + c_i] = col; c_i += 1 }
-                        r_i += 1
-                    }
-                } else {
-                    u[off] = col
-                }
-            }
-        }
-        pi += 1
-    }
-    let st_t: f32 = f[ST_SPEW_T]
-    if f[ST_EARTH_DROPPED] > 0.5 {
-        let ey: i32 = f[ST_EARTH_Y].to_i32()
-        let sy0: i32 = ey - 40; if sy0 < 0 { sy0 = 0 }
-        let sy1: i32 = ey + 40; if sy1 > 539 { sy1 = 539 }
-        let sy: i32 = sy0
-        while sy <= sy1 {
-            let dy: i32 = sy - ey
-            let row: u64 = OFF_FB + sy.to_u64() * FB_W
-            let sx: i32 = 440
-            while sx <= 520 {
-                let dx: i32 = sx - 480
-                let d2: i32 = dx * dx + dy * dy
-                if d2 <= 1600 {
-                    let nz: f32 = sqrt_f32((1600 - d2).to_f32()) * 0.025
-                    let n: f32 = sin_f32(dx.to_f32() * 0.16 + st_t * 1.4) * cos_f32(dy.to_f32() * 0.14)
-                    u[row + sx.to_u64()] = scale_rgba(if n > 0.12 { pack_rgba(72, 198, 96) } else { pack_rgba(44, 138, 245) }, 0.35 + nz * 0.85)
-                }
-                sx += 1
-            }
-            sy += 1
-        }
-    }
-    let pulse: f32 = 34.0 + sin_f32(st_t * 12.0) * 4.5
-    let r_out: i32 = (pulse + 20.0).to_i32()
-    let by0: i32 = 60 - r_out; if by0 < 0 { by0 = 0 }
-    let by1: i32 = 60 + r_out; if by1 > 539 { by1 = 539 }
-    let bx0: i32 = 480 - r_out; if bx0 < 0 { bx0 = 0 }
-    let bx1: i32 = 480 + r_out; if bx1 > 959 { bx1 = 959 }
-    let sy2: i32 = by0
-    while sy2 <= by1 {
-        let fy: f32 = (sy2 - 60).to_f32() * 1.12
-        let row2: u64 = OFF_FB + sy2.to_u64() * FB_W
-        let sx2: i32 = bx0
-        while sx2 <= bx1 {
-            let fx: f32 = (sx2 - 480).to_f32()
-            let d: f32 = sqrt_f32(fx * fx + fy * fy)
-            let ang: f32 = atan2_f32(fy, fx)
-            let rim: f32 = pulse * (1.0 + 0.06 * sin_f32(ang * 3.0 - st_t * 7.0) + 0.035 * cos_f32(ang * 5.0 + st_t * 11.0))
-            let idx: u64 = row2 + sx2.to_u64()
-            if d < rim {
-                u[idx] = pack_rgba(3, 1, 5)
-            } else if d < rim + 14.0 {
-                let t: f32 = (d - rim) / 14.0
-                let flare: f32 = 0.55 + 0.45 * sin_f32(ang * 3.0 - st_t * 8.0 - t * 6.0)
-                u[idx] = add_glow_rgba(u[idx], lerp_rgba(pack_rgba(255, 244, 180), pack_rgba(255, 32, 52), t), (1.0 - t * 0.72) * flare)
-            }
-            sx2 += 1
-        }
-        sy2 += 1
-    }
-}
-
-@overflow(wrap)
 priv fn draw_buildings_pass(mut u: [u32], mut f: [f32], is_title: bool, ghost_pass: bool) -> bool {
     if f.len() < F_MEM_LEN || u.len() < U_MEM_LEN { return false }
     let bl_cnt: u64 = f[ST_BLDG_COUNT].to_u64()
     if bl_cnt > MAX_BUILDINGS { bl_cnt = MAX_BUILDINGS }
-    let cam_x: f32 = f[ST_RC_CX]
     let cam_y: f32 = f[ST_RC_CY]
-    let cam_z: f32 = f[ST_RC_CZ]
     let hx: f32 = f[ST_HX]
     let hz: f32 = f[ST_HZ]
     let hr: f32 = f[ST_RADIUS]
@@ -953,7 +829,7 @@ priv fn draw_buildings_pass(mut u: [u32], mut f: [f32], is_title: bool, ghost_pa
             let c2: u32 = std.f32.to_bits(f[b + BF_COL2])
             let raw_spag: f32 = if st == ES_PULLING { f[b + BF_SWALLOW_T] } else { 0.0 }
             let seed: u32 = std.f32.to_bits(f[b + BF_SEED])
-            let fcz: f32 = frustum_cz(ox, oy, oz, rad + 4.0, full_bh * 0.55 + 4.0, cam_x, cam_y, cam_z)
+            let fcz: f32 = frustum_cz(f, ox, oy, oz, rad + 4.0, full_bh * 0.55 + 4.0)
             if fcz > 0.0 {
                 let px_m: f32 = CAM_FOCAL / fcz
                 let hi_b: bool = px_m >= 3.2
@@ -961,9 +837,9 @@ priv fn draw_buildings_pass(mut u: [u32], mut f: [f32], is_title: bool, ghost_pa
                 let d_bh: f32 = sqrt_f32((hx - ox) * (hx - ox) + (hz - oz) * (hz - oz)) + 0.01
                 let tilt_reach: f32 = if kind >= BK_MIDRISE { hr * 1.28 + rad * 0.36 } else { hr * 1.85 + rad * 0.65 }
                 let soft_reach: f32 = tilt_reach * 1.58
-                let edge_tilt: f32 = if !is_title && kind <= BK_SKYSCRAPER && hr >= 4.0 && d_bh < tilt_reach {
+                let edge_tilt: f32 = if !is_title && hr >= 4.0 && d_bh < tilt_reach {
                     clamp_f32(1.0 - (d_bh - hr * 0.85) / max_f32(3.2, tilt_reach - hr * 0.85), 0.0, 1.0) * 0.42
-                } else if !is_title && kind <= BK_SKYSCRAPER && hr >= 5.5 && d_bh < soft_reach {
+                } else if !is_title && hr >= 5.5 && d_bh < soft_reach {
                     clamp_f32(1.0 - (d_bh - tilt_reach) / max_f32(4.0, soft_reach - tilt_reach), 0.0, 1.0) * 0.115
                 } else { 0.0 }
                 let spag: f32 = max_f32(raw_spag, edge_tilt)
@@ -974,20 +850,20 @@ priv fn draw_buildings_pass(mut u: [u32], mut f: [f32], is_title: bool, ghost_pa
                 if blocking == ghost_pass {
                     // Above eye level the near plane can clip every face. Show the
                     // lower floors of these foreground towers as a cutaway instead.
-                    let fg_podium: bool = !is_title && kind >= BK_MIDRISE && kind <= BK_SKYSCRAPER
+                    let fg_podium: bool = !is_title && kind >= BK_MIDRISE
                         && oz > hz && oy + full_bh >= cam_y
                     let bh: f32 = if fg_podium {
                         cam_y * 0.40
-                    } else if raw_spag > 0.08 && kind <= BK_SKYSCRAPER {
+                    } else if raw_spag > 0.08 {
                         full_bh * clamp_f32(1.0 - (raw_spag - 0.08) * 0.72, 0.24, 1.0)
                     } else {
                         full_bh
                     }
-                    if spag > 0.06 && kind <= BK_SKYSCRAPER {
+                    if spag > 0.06 {
                         let sink_t: f32 = clamp_f32((spag - 0.06) / 0.94, 0.0, 1.0)
                         oy -= sink_t * sink_t * min_f32(full_bh * 0.46, 16.0)
                     }
-                    if spag > 0.01 && kind <= BK_SKYSCRAPER {
+                    if spag > 0.01 {
                         let sh_amp: f32 = (0.18 + spag * 0.48) * min_f32(1.8, bw * 0.08)
                         ox += wiggle_f32(n_seed, 18.0, sh_amp, elapsed + bi.to_f32() * 0.37)
                         oz += wiggle_f32(n_seed, 18.0, sh_amp, elapsed + bi.to_f32() * 0.71 + 4.0)
@@ -995,166 +871,160 @@ priv fn draw_buildings_pass(mut u: [u32], mut f: [f32], is_title: bool, ghost_pa
                     if f.len() < F_MEM_LEN { break }
                     f[ST_RC_SPAG] = spag
                     let sheared_top_c: u32 = if spag >= 0.28 { pack_rgba(92, 86, 82) } else { scale_rgba(c1, 1.10) }
-                    if kind == BK_CORE {
-                        draw_foliage_dome_3d(mut u, mut f, ox, oy + 14.0, oz, 36.0, 22.0, 36.0, c1)
-                    } else if kind == BK_CRUST {
-                        draw_rock_island_3d(mut u, mut f, ox, oy, oz, bw * 0.5, bh, seed, c1, c2)
-                    } else {
-                        if kind == BK_SKYSCRAPER {
-                            let low_h: f32 = bh * 0.68
-                            let rib_c: u32 = scale_rgba(c1, 0.90)
-                            let c1_108: u32 = scale_rgba(c1, 1.08)
-                            let y_t: f32 = oy
-                            let ti_s: u64 = 0
-                            while ti_s < 3 {
-                                if (ti_s == 1 && spag >= 0.55) || (ti_s == 2 && spag >= 0.38) { break }
-                                let th_s: f32 = bh * (SKY_T[ti_s * 3].to_f32() * 0.01)
-                                let wf_s: f32 = SKY_T[ti_s * 3 + 1].to_f32() * 0.01
-                                let ct_s: u32 = if ti_s == 0 { if spag >= 0.52 { sheared_top_c } else { c1_108 } } else if ti_s == 1 { sheared_top_c } else { scale_rgba(c1, 1.16) }
-                                let cs_s: u32 = if ti_s == 0 { c1 } else if ti_s == 1 { scale_rgba(c1, 1.02) } else { c1_108 }
-                                draw_box_3d(mut u, mut f, ox, y_t + th_s * 0.5, oz, bw * wf_s, th_s * 0.5, bd * wf_s, 1.0, 0.0, ct_s, cs_s, SKY_T[ti_s * 3 + 2].to_u32(), false)
-                                if ti_s < 2 {
-                                    draw_window_bands(mut u, mut f, ox, oy, oz, bw * (wf_s + 0.015), if ti_s == 0 { 0.95 } else { 0.85 }, bd * (wf_s + 0.015), y_t - oy + (if ti_s == 0 { 4.5 } else { 3.5 }), y_t - oy + th_s - (if ti_s == 0 { 2.0 } else { 1.5 }), if ti_s == 0 { 7.8 } else { 6.6 }, c2)
+                    if kind == BK_SKYSCRAPER {
+                        let low_h: f32 = bh * 0.68
+                        let rib_c: u32 = scale_rgba(c1, 0.90)
+                        let c1_108: u32 = scale_rgba(c1, 1.08)
+                        let y_t: f32 = oy
+                        let ti_s: u64 = 0
+                        while ti_s < 3 {
+                            if (ti_s == 1 && spag >= 0.55) || (ti_s == 2 && spag >= 0.38) { break }
+                            let th_s: f32 = bh * (SKY_T[ti_s * 3].to_f32() * 0.01)
+                            let wf_s: f32 = SKY_T[ti_s * 3 + 1].to_f32() * 0.01
+                            let ct_s: u32 = if ti_s == 0 { if spag >= 0.52 { sheared_top_c } else { c1_108 } } else if ti_s == 1 { sheared_top_c } else { scale_rgba(c1, 1.16) }
+                            let cs_s: u32 = if ti_s == 0 { c1 } else if ti_s == 1 { scale_rgba(c1, 1.02) } else { c1_108 }
+                            draw_box_3d(mut u, mut f, ox, y_t + th_s * 0.5, oz, bw * wf_s, th_s * 0.5, bd * wf_s, 1.0, 0.0, ct_s, cs_s, SKY_T[ti_s * 3 + 2].to_u32(), false)
+                            if ti_s < 2 {
+                                draw_window_bands(mut u, mut f, ox, oy, oz, bw * (wf_s + 0.015), if ti_s == 0 { 0.95 } else { 0.85 }, bd * (wf_s + 0.015), y_t - oy + (if ti_s == 0 { 4.5 } else { 3.5 }), y_t - oy + th_s - (if ti_s == 0 { 2.0 } else { 1.5 }), if ti_s == 0 { 7.8 } else { 6.6 }, c2)
+                            }
+                            y_t += th_s; ti_s += 1
+                        }
+                        if mid_b {
+                            draw_corner_pillars(mut u, mut f, ox, oy + low_h * 0.5, oz, bw * 0.48, bd * 0.48, 0.85, low_h * 0.5 + 0.6, 0.85, rib_c, rib_c)
+                        }
+                        if spag < 0.25 {
+                            if mid_b {
+                                cyl_v(mut u, mut f, ox, oy + bh, oy + bh + 1.2, oz, bw * 0.16, bw * 0.14, pack_rgba(92, 98, 108), true, false)
+                            }
+                            draw_cone_3d(mut u, mut f, ox, oy + bh + 1.0, oy + bh + bh * 0.24, oz, 1.6, pack_rgba(220, 228, 240))
+                            if ((elapsed * 2.5 + seed.to_f32()).to_u32() & 1) == 0 {
+                                sp_u(mut u, mut f, ox, oy + bh + bh * 0.25, oz, 1.1, pack_rgba(255, 42, 42))
+                            }
+                        }
+                    } else if kind == BK_MIDRISE && !fg_podium && spag > 0.12 {
+                        let crack_c: u32 = pack_rgba(52, 48, 58)
+                        let sh_k: f32 = clamp_f32((spag - 0.10) * 1.45, 0.0, 1.0)
+                        let c1_d1: u32 = scale_rgba(c1, 1.0 - sh_k * 0.22)
+                        let c1_d2: u32 = scale_rgba(c1, 1.0 - sh_k * 0.42)
+                        let c2_d2: u32 = scale_rgba(c2, 1.0 - sh_k * 0.35)
+                        let ty_cur: f32 = oy - sh_k * 3.2
+                        let t_sgn: f32 = if (seed & 1) == 0 { 1.0 } else { -1.0 }
+                        let ti: u64 = 0
+                        while ti < 3 {
+                            if ti == 2 && raw_spag >= 0.44 { break }
+                            let so: u64 = ti * 6
+                            let th: f32 = bh * (SH_T[so].to_f32() * 0.01)
+                            let off_d: f32 = SH_T[so + 1].to_f32() * 0.1 + sh_k * (SH_T[so + 2].to_f32() * 0.1)
+                            let tw: f32 = if ti == 0 { 0.0 } else if ti == 1 { sh_k * 0.24 * t_sgn } else { -sh_k * 0.32 * t_sgn }
+                            let cs_t: f32 = if ti == 0 { 1.0 } else { cos_f32(tw) }
+                            let sn_t: f32 = if ti == 0 { 0.0 } else { sin_f32(tw) }
+                            let sc_t: f32 = SH_T[so + 3].to_f32() * 0.01 - (if ti == 1 { sh_k * 0.07 } else { 0.0 })
+                            let tx: f32 = ox + dir_bx * off_d; let tz: f32 = oz + dir_bz * off_d
+                            if f.len() >= 256 { f[ST_RC_SPAG] = spag * (SH_T[so + 4].to_f32() * 0.01) }
+                            draw_box_3d(mut u, mut f, tx, ty_cur + th * 0.5, tz, bw * sc_t, th * 0.5, bd * sc_t, cs_t, sn_t, crack_c, if ti == 0 { c1_d1 } else { c1_d2 }, if ti == 2 { 2 } else { 3 }, false)
+                            if ti == 2 {
+                                draw_box_3d(mut u, mut f, tx, ty_cur + th * 0.52, tz, bw * 0.405, 0.82, bd * 0.405, cs_t, sn_t, c2_d2, c2_d2, 1, true)
+                            } else {
+                                let ti_0: bool = ti == 0
+                                let fy_t: f32 = if ti_0 { 3.8 } else { 2.8 }
+                                let fy_end: f32 = th - (if ti_0 { 1.5 } else { 1.2 })
+                                let fy_st: f32 = if ti_0 { 5.2 } else { 5.0 }
+                                let hy_w: f32 = if ti_0 { 0.88 } else { 0.84 }
+                                while fy_t < fy_end {
+                                    draw_box_3d(mut u, mut f, tx, ty_cur + fy_t, tz, bw * (sc_t + 0.015), hy_w, bd * (sc_t + 0.015), cs_t, sn_t, c2_d2, c2_d2, 1, true)
+                                    fy_t += fy_st
                                 }
-                                y_t += th_s; ti_s += 1
+                            }
+                            ty_cur += th - sh_k * (SH_T[so + 5].to_f32() * 0.1)
+                            ti += 1
+                        }
+                    } else {
+                        let segs: u32 = if kind == BK_MIDRISE { 5 } else { 3 }
+                        let mid_arch: u32 = seed % 8
+                        let main_h: f32 = if kind == BK_MIDRISE && !fg_podium && (mid_arch == 0 || mid_arch == 5) { bh * 0.68 } else { bh }
+                        draw_box_3d(mut u, mut f, ox, oy + main_h * 0.5, oz, bw * 0.5, main_h * 0.5, bd * 0.5, 1.0, 0.0, sheared_top_c, c1, segs, false)
+                        if kind == BK_HOUSE {
+                            if spag < 0.38 {
+                                draw_pitched_roof_3d(mut u, mut f, ox, oy + bh, oz, bw * 0.58, bh * 0.54, bd * 0.58, c2)
+                                if hi_b {
+                                    draw_pitched_roof_3d(mut u, mut f, ox - bw * 0.14, oy + bh + bh * 0.26 + 0.72, oz + bd * 0.22, 1.28, 0.55, 1.08, scale_rgba(c2, 0.92))
+                                }
+                            }
+                            draw_bldg_boxes(mut u, mut f, ox, oy, oz, bw, bh, bd, c1, c2, 0, 14, spag, hi_b, mid_b)
+                            if hi_b {
+                                let bs_h: f32 = -1.0
+                                while bs_h <= 1.0 {
+                                    draw_lowpoly_sphere_3d(mut u, mut f, ox + bs_h * bw * 0.34, oy + 0.52, oz + bd * 0.5 + 0.65, 0.68, 0.52, 0.58, if bs_h < 0.0 { pack_rgba(92, 168, 86) } else { pack_rgba(104, 182, 92) })
+                                    bs_h += 2.0
+                                }
+                            }
+                        } else if kind == BK_SHOP {
+                            let trim_c: u32 = pack_rgba(248, 242, 228)
+                            draw_bldg_boxes(mut u, mut f, ox, oy, oz, bw, bh, bd, c1, c2, 14, 24, spag, hi_b, mid_b)
+                            let aw_w: f32 = (bw * 0.96) / 6.0
+                            let si: u32 = 0
+                            while si < 6 {
+                                let x_l: f32 = ox - bw * 0.48 + si.to_f32() * aw_w
+                                let x_r: f32 = x_l + aw_w
+                                let ac: u32 = if (si & 1) == 0 { c2 } else { trim_c }
+                                draw_quad_spag(mut u, mut f, x_l, oy + 3.05, oz + bd * 0.5, x_r, oy + 3.05, oz + bd * 0.5, x_r, oy + 2.42, oz + bd * 0.5 + 1.85, x_l, oy + 2.42, oz + bd * 0.5 + 1.85, ac, false)
+                                si += 1
+                            }
+                        } else if kind == BK_MIDRISE {
+                            if mid_arch == 4 || mid_arch == 6 {
+                                draw_box_3d(mut u, mut f, ox, oy + main_h * 0.52, oz, bw * 0.508, main_h * 0.44, bd * 0.508, 1.0, 0.0, pack_rgba(128, 208, 238), pack_rgba(104, 186, 224), 1, true)
+                                if mid_b {
+                                    let rib_t: u32 = scale_rgba(c1, 0.92)
+                                    let rib_s: u32 = scale_rgba(c1, 0.86)
+                                    let vf: f32 = -0.34
+                                    while vf <= 0.35 {
+                                        box_aa(mut u, mut f, ox + vf * bw, oy + main_h * 0.5, oz, 0.46, main_h * 0.5, bd * 0.525, rib_t, rib_s)
+                                        box_aa(mut u, mut f, ox, oy + main_h * 0.5, oz + vf * bd, bw * 0.525, main_h * 0.5, 0.46, rib_t, rib_s)
+                                        vf += 0.34
+                                    }
+                                }
+                            } else {
+                                let fy: f32 = 4.2
+                                let fl_i: u32 = 0
+                                while fy < main_h - 2.0 {
+                                    box_band_em(mut u, mut f, ox, oy + fy, oz, bw * 0.515, 0.95, bd * 0.515, c2)
+                                    if hi_b && (fl_i & 1) == 1 {
+                                        box_aa(mut u, mut f, ox, oy + fy - 0.95, oz + bd * 0.5 + 0.45, bw * 0.34, 0.16, 0.45, pack_rgba(222, 218, 210), pack_rgba(196, 192, 184))
+                                    }
+                                    fy += 5.4
+                                    fl_i += 1
+                                }
                             }
                             if mid_b {
-                                draw_corner_pillars(mut u, mut f, ox, oy + low_h * 0.5, oz, bw * 0.48, bd * 0.48, 0.85, low_h * 0.5 + 0.6, 0.85, rib_c, rib_c)
+                                draw_corner_pillars(mut u, mut f, ox, oy + main_h * 0.5, oz, bw * 0.49, bd * 0.49, 0.58, main_h * 0.5, 0.58, scale_rgba(c1, 0.90), scale_rgba(c1, 0.86))
                             }
-                            if spag < 0.25 {
-                                if mid_b {
-                                    cyl_v(mut u, mut f, ox, oy + bh, oy + bh + 1.2, oz, bw * 0.16, bw * 0.14, pack_rgba(92, 98, 108), true, false)
-                                }
-                                draw_cone_3d(mut u, mut f, ox, oy + bh + 1.0, oy + bh + bh * 0.24, oz, 1.6, pack_rgba(220, 228, 240))
-                                if ((elapsed * 2.5 + seed.to_f32()).to_u32() & 1) == 0 {
-                                    sp_u(mut u, mut f, ox, oy + bh + bh * 0.25, oz, 1.1, pack_rgba(255, 42, 42))
-                                }
-                            }
-                        } else if kind == BK_MIDRISE && !fg_podium && spag > 0.12 {
-                            let crack_c: u32 = pack_rgba(52, 48, 58)
-                            let sh_k: f32 = clamp_f32((spag - 0.10) * 1.45, 0.0, 1.0)
-                            let c1_d1: u32 = scale_rgba(c1, 1.0 - sh_k * 0.22)
-                            let c1_d2: u32 = scale_rgba(c1, 1.0 - sh_k * 0.42)
-                            let c2_d2: u32 = scale_rgba(c2, 1.0 - sh_k * 0.35)
-                            let ty_cur: f32 = oy - sh_k * 3.2
-                            let t_sgn: f32 = if (seed & 1) == 0 { 1.0 } else { -1.0 }
-                            let ti: u64 = 0
-                            while ti < 3 {
-                                if ti == 2 && raw_spag >= 0.44 { break }
-                                let so: u64 = ti * 6
-                                let th: f32 = bh * (SH_T[so].to_f32() * 0.01)
-                                let off_d: f32 = SH_T[so + 1].to_f32() * 0.1 + sh_k * (SH_T[so + 2].to_f32() * 0.1)
-                                let tw: f32 = if ti == 0 { 0.0 } else if ti == 1 { sh_k * 0.24 * t_sgn } else { -sh_k * 0.32 * t_sgn }
-                                let cs_t: f32 = if ti == 0 { 1.0 } else { cos_f32(tw) }
-                                let sn_t: f32 = if ti == 0 { 0.0 } else { sin_f32(tw) }
-                                let sc_t: f32 = SH_T[so + 3].to_f32() * 0.01 - (if ti == 1 { sh_k * 0.07 } else { 0.0 })
-                                let tx: f32 = ox + dir_bx * off_d; let tz: f32 = oz + dir_bz * off_d
-                                if f.len() >= 256 { f[ST_RC_SPAG] = spag * (SH_T[so + 4].to_f32() * 0.01) }
-                                draw_box_3d(mut u, mut f, tx, ty_cur + th * 0.5, tz, bw * sc_t, th * 0.5, bd * sc_t, cs_t, sn_t, crack_c, if ti == 0 { c1_d1 } else { c1_d2 }, if ti == 2 { 2 } else { 3 }, false)
-                                if ti == 2 {
-                                    draw_box_3d(mut u, mut f, tx, ty_cur + th * 0.52, tz, bw * 0.405, 0.82, bd * 0.405, cs_t, sn_t, c2_d2, c2_d2, 1, true)
-                                } else {
-                                    let ti_0: bool = ti == 0
-                                    let fy_t: f32 = if ti_0 { 3.8 } else { 2.8 }
-                                    let fy_end: f32 = th - (if ti_0 { 1.5 } else { 1.2 })
-                                    let fy_st: f32 = if ti_0 { 5.2 } else { 5.0 }
-                                    let hy_w: f32 = if ti_0 { 0.88 } else { 0.84 }
-                                    while fy_t < fy_end {
-                                        draw_box_3d(mut u, mut f, tx, ty_cur + fy_t, tz, bw * (sc_t + 0.015), hy_w, bd * (sc_t + 0.015), cs_t, sn_t, c2_d2, c2_d2, 1, true)
-                                        fy_t += fy_st
+                            let is_stepped: bool = !fg_podium && (mid_arch == 0 || mid_arch == 5)
+                            draw_bldg_boxes(mut u, mut f, ox, oy, oz, bw, bh, bd, c1, c2, 24, if is_stepped { 25 } else { 26 }, spag, hi_b, mid_b)
+                            if is_stepped {
+                                let set_h: f32 = bh * 0.24; let top_h: f32 = bh * 0.12
+                                draw_box_3d(mut u, mut f, ox, oy + main_h + set_h * 0.5, oz, bw * 0.37, set_h * 0.5, bd * 0.37, 1.0, 0.0, scale_rgba(c1, 1.08), scale_rgba(c1, 0.96), 2, false)
+                                box_em(mut u, mut f, ox, oy + main_h + set_h * 0.52, oz, bw * 0.385, 0.90, bd * 0.385, c2)
+                                box_aa(mut u, mut f, ox, oy + main_h + set_h + top_h * 0.5, oz, bw * 0.22, top_h * 0.5, bd * 0.22, pack_rgba(232, 224, 210), scale_rgba(c1, 1.06))
+                                draw_cone_3d(mut u, mut f, ox, oy + main_h + set_h + top_h, oy + main_h + set_h + top_h + 7.5, oz, 0.62, pack_rgba(224, 230, 240))
+                            } else {
+                                let b0: u64 = if mid_arch == 1 || mid_arch == 4 { 26 } else if mid_arch == 2 { 27 } else if mid_arch == 3 || mid_arch == 6 { 28 } else if !fg_podium { 29 } else { 32 }
+                                let b1: u64 = if b0 < 29 { b0 + 1 } else { b0 + 3 }
+                                draw_bldg_boxes(mut u, mut f, ox, oy, oz, bw, bh, bd, c1, c2, b0, b1, spag, hi_b, mid_b)
+                                if mid_arch == 1 || mid_arch == 4 {
+                                    draw_pitched_roof_3d(mut u, mut f, ox - bw * 0.08, oy + bh + 1.15, oz - bd * 0.06, bw * 0.34, 3.6, bd * 0.32, pack_rgba(148, 224, 250))
+                                    if mid_b { sp_e(mut u, mut f, ox + bw * 0.24, oy + bh + 1.95, oz + bd * 0.20, 1.25, 1.05, pack_rgba(112, 194, 100)) }
+                                } else if mid_arch == 2 {
+                                    let wtx: f32 = ox + bw * 0.22; let wtz: f32 = oz + bd * 0.18
+                                    cyl_v(mut u, mut f, wtx, oy + bh + 0.9, oy + bh + 3.6, wtz, 1.35, 1.35, pack_rgba(168, 118, 74), true, true)
+                                    draw_cone_3d(mut u, mut f, wtx, oy + bh + 3.6, oy + bh + 4.9, wtz, 1.50, pack_rgba(116, 108, 102))
+                                } else if (mid_arch == 3 || mid_arch == 6) && !fg_podium {
+                                    let ai_m: f32 = -1.0
+                                    while ai_m <= 1.0 {
+                                        let neg: bool = ai_m < 0.0
+                                        draw_cone_3d(mut u, mut f, ox + ai_m * bw * 0.16, oy + bh + 2.5, oy + bh + (if neg { 11.2 } else { 8.8 }), oz, if neg { 0.46 } else { 0.40 }, if neg { pack_rgba(222, 228, 238) } else { pack_rgba(206, 214, 226) })
+                                        ai_m += 2.0
                                     }
-                                }
-                                ty_cur += th - sh_k * (SH_T[so + 5].to_f32() * 0.1)
-                                ti += 1
-                            }
-                        } else {
-                            let segs: u32 = if kind == BK_MIDRISE { 5 } else { 3 }
-                            let mid_arch: u32 = seed % 8
-                            let main_h: f32 = if kind == BK_MIDRISE && !fg_podium && (mid_arch == 0 || mid_arch == 5) { bh * 0.68 } else { bh }
-                            draw_box_3d(mut u, mut f, ox, oy + main_h * 0.5, oz, bw * 0.5, main_h * 0.5, bd * 0.5, 1.0, 0.0, sheared_top_c, c1, segs, false)
-                            if kind == BK_HOUSE {
-                                if spag < 0.38 {
-                                    draw_pitched_roof_3d(mut u, mut f, ox, oy + bh, oz, bw * 0.58, bh * 0.54, bd * 0.58, c2)
-                                    if hi_b {
-                                        draw_pitched_roof_3d(mut u, mut f, ox - bw * 0.14, oy + bh + bh * 0.26 + 0.72, oz + bd * 0.22, 1.28, 0.55, 1.08, scale_rgba(c2, 0.92))
-                                    }
-                                }
-                                draw_bldg_boxes(mut u, mut f, ox, oy, oz, bw, bh, bd, c1, c2, 0, 14, spag, hi_b, mid_b)
-                                if hi_b {
-                                    let bs_h: f32 = -1.0
-                                    while bs_h <= 1.0 {
-                                        draw_lowpoly_sphere_3d(mut u, mut f, ox + bs_h * bw * 0.34, oy + 0.52, oz + bd * 0.5 + 0.65, 0.68, 0.52, 0.58, if bs_h < 0.0 { pack_rgba(92, 168, 86) } else { pack_rgba(104, 182, 92) })
-                                        bs_h += 2.0
-                                    }
-                                }
-                            } else if kind == BK_SHOP {
-                                let trim_c: u32 = pack_rgba(248, 242, 228)
-                                draw_bldg_boxes(mut u, mut f, ox, oy, oz, bw, bh, bd, c1, c2, 14, 24, spag, hi_b, mid_b)
-                                let aw_w: f32 = (bw * 0.96) / 6.0
-                                let si: u32 = 0
-                                while si < 6 {
-                                    let x_l: f32 = ox - bw * 0.48 + si.to_f32() * aw_w
-                                    let x_r: f32 = x_l + aw_w
-                                    let ac: u32 = if (si & 1) == 0 { c2 } else { trim_c }
-                                    draw_quad_spag(mut u, mut f, x_l, oy + 3.05, oz + bd * 0.5, x_r, oy + 3.05, oz + bd * 0.5, x_r, oy + 2.42, oz + bd * 0.5 + 1.85, x_l, oy + 2.42, oz + bd * 0.5 + 1.85, ac, false)
-                                    si += 1
-                                }
-                            } else if kind == BK_MIDRISE {
-                                if mid_arch == 4 || mid_arch == 6 {
-                                    draw_box_3d(mut u, mut f, ox, oy + main_h * 0.52, oz, bw * 0.508, main_h * 0.44, bd * 0.508, 1.0, 0.0, pack_rgba(128, 208, 238), pack_rgba(104, 186, 224), 1, true)
-                                    if mid_b {
-                                        let rib_t: u32 = scale_rgba(c1, 0.92)
-                                        let rib_s: u32 = scale_rgba(c1, 0.86)
-                                        let vf: f32 = -0.34
-                                        while vf <= 0.35 {
-                                            box_aa(mut u, mut f, ox + vf * bw, oy + main_h * 0.5, oz, 0.46, main_h * 0.5, bd * 0.525, rib_t, rib_s)
-                                            box_aa(mut u, mut f, ox, oy + main_h * 0.5, oz + vf * bd, bw * 0.525, main_h * 0.5, 0.46, rib_t, rib_s)
-                                            vf += 0.34
-                                        }
-                                    }
-                                } else {
-                                    let fy: f32 = 4.2
-                                    let fl_i: u32 = 0
-                                    while fy < main_h - 2.0 {
-                                        box_band_em(mut u, mut f, ox, oy + fy, oz, bw * 0.515, 0.95, bd * 0.515, c2)
-                                        if hi_b && (fl_i & 1) == 1 {
-                                            box_aa(mut u, mut f, ox, oy + fy - 0.95, oz + bd * 0.5 + 0.45, bw * 0.34, 0.16, 0.45, pack_rgba(222, 218, 210), pack_rgba(196, 192, 184))
-                                        }
-                                        fy += 5.4
-                                        fl_i += 1
-                                    }
-                                }
-                                if mid_b {
-                                    draw_corner_pillars(mut u, mut f, ox, oy + main_h * 0.5, oz, bw * 0.49, bd * 0.49, 0.58, main_h * 0.5, 0.58, scale_rgba(c1, 0.90), scale_rgba(c1, 0.86))
-                                }
-                                let is_stepped: bool = !fg_podium && (mid_arch == 0 || mid_arch == 5)
-                                draw_bldg_boxes(mut u, mut f, ox, oy, oz, bw, bh, bd, c1, c2, 24, if is_stepped { 25 } else { 26 }, spag, hi_b, mid_b)
-                                if is_stepped {
-                                    let set_h: f32 = bh * 0.24; let top_h: f32 = bh * 0.12
-                                    draw_box_3d(mut u, mut f, ox, oy + main_h + set_h * 0.5, oz, bw * 0.37, set_h * 0.5, bd * 0.37, 1.0, 0.0, scale_rgba(c1, 1.08), scale_rgba(c1, 0.96), 2, false)
-                                    box_em(mut u, mut f, ox, oy + main_h + set_h * 0.52, oz, bw * 0.385, 0.90, bd * 0.385, c2)
-                                    box_aa(mut u, mut f, ox, oy + main_h + set_h + top_h * 0.5, oz, bw * 0.22, top_h * 0.5, bd * 0.22, pack_rgba(232, 224, 210), scale_rgba(c1, 1.06))
-                                    draw_cone_3d(mut u, mut f, ox, oy + main_h + set_h + top_h, oy + main_h + set_h + top_h + 7.5, oz, 0.62, pack_rgba(224, 230, 240))
-                                } else {
-                                    let b0: u64 = if mid_arch == 1 || mid_arch == 4 { 26 } else if mid_arch == 2 { 27 } else if mid_arch == 3 || mid_arch == 6 { 28 } else if !fg_podium { 29 } else { 32 }
-                                    let b1: u64 = if b0 < 29 { b0 + 1 } else { b0 + 3 }
-                                    draw_bldg_boxes(mut u, mut f, ox, oy, oz, bw, bh, bd, c1, c2, b0, b1, spag, hi_b, mid_b)
-                                    if mid_arch == 1 || mid_arch == 4 {
-                                        draw_pitched_roof_3d(mut u, mut f, ox - bw * 0.08, oy + bh + 1.15, oz - bd * 0.06, bw * 0.34, 3.6, bd * 0.32, pack_rgba(148, 224, 250))
-                                        if mid_b { sp_e(mut u, mut f, ox + bw * 0.24, oy + bh + 1.95, oz + bd * 0.20, 1.25, 1.05, pack_rgba(112, 194, 100)) }
-                                    } else if mid_arch == 2 {
-                                        let wtx: f32 = ox + bw * 0.22; let wtz: f32 = oz + bd * 0.18
-                                        cyl_v(mut u, mut f, wtx, oy + bh + 0.9, oy + bh + 3.6, wtz, 1.35, 1.35, pack_rgba(168, 118, 74), true, true)
-                                        draw_cone_3d(mut u, mut f, wtx, oy + bh + 3.6, oy + bh + 4.9, wtz, 1.50, pack_rgba(116, 108, 102))
-                                    } else if (mid_arch == 3 || mid_arch == 6) && !fg_podium {
-                                        let ai_m: f32 = -1.0
-                                        while ai_m <= 1.0 {
-                                            let neg: bool = ai_m < 0.0
-                                            draw_cone_3d(mut u, mut f, ox + ai_m * bw * 0.16, oy + bh + 2.5, oy + bh + (if neg { 11.2 } else { 8.8 }), oz, if neg { 0.46 } else { 0.40 }, if neg { pack_rgba(222, 228, 238) } else { pack_rgba(206, 214, 226) })
-                                            ai_m += 2.0
-                                        }
-                                        if mid_b { sp_u(mut u, mut f, ox - bw * 0.16, oy + bh + 11.3, oz, 0.55, pack_rgba(255, 52, 62)) }
-                                    }
+                                    if mid_b { sp_u(mut u, mut f, ox - bw * 0.16, oy + bh + 11.3, oz, 0.55, pack_rgba(255, 52, 62)) }
                                 }
                             }
                         }
@@ -1172,12 +1042,30 @@ pub fn render_frame(mut f: [f32], mut u: [u32]) {
     if f.len() < F_MEM_LEN || u.len() < U_MEM_LEN { return }
     f[ST_TRIS_DRAWN] = 0.0
     let phase: u32 = f[ST_PHASE].to_u32()
-    if phase == PHASE_SPEW {
+    if phase == PHASE_BLACK {
+        for i in 0..FB_PIXELS { u[OFF_FB + i] = 0xFF00_0000 }
+        return
+    }
+    if phase == PHASE_WIN {
         render_spew(f, mut u)
         draw_hud(mut u, f)
         return
     }
-
+    if phase == PHASE_IMPLODE {
+        if f[ST_BREAK_COUNT] == 0.0 {
+            // The last sweep frame already holds the shell and its depths.
+            // A skipped render or a simulation-only run needs a fresh sample.
+            if f[ST_GLOBE_READY] == 0.0 {
+                place_camera(mut f)
+                for i in 0..FB_PIXELS { f[OFF_ZBUF + i] = 0.0 }
+                render_raycast_ground(mut u, mut f)
+            }
+            fracture_globe(mut f, mut u)
+        }
+        render_breakup(mut f, mut u)
+        apply_outlines_and_grade(f, mut u, 0.0, 1.0, false)
+        return
+    }
     let chaos: f32 = f[ST_CHAOS]
     let elapsed: f32 = f[ST_ELAPSED]
     let hx: f32 = f[ST_HX]
@@ -1186,13 +1074,10 @@ pub fn render_frame(mut f: [f32], mut u: [u32]) {
     let cam_tx: f32 = f[ST_CAM_X]
     let cam_tz: f32 = f[ST_CAM_Z]
     let cam_dist: f32 = f[ST_CAM_DIST]
-    let cam_x: f32 = cam_tx + f[ST_SHAKE_X] * (0.18 + hr * 0.08)
-    let cam_y: f32 = cam_dist * CAM_SIN_P + f[ST_SHAKE_Y] * (0.18 + hr * 0.08)
-    let cam_z: f32 = cam_tz + cam_dist * CAM_COS_P
+    place_camera(mut f)
     let is_title: bool = phase == PHASE_TITLE
 
-    let top_c: u32 = lerp_sky(chaos, 0)
-    let bot_c: u32 = lerp_sky(chaos, 4)
+    let bot_c: u32 = fog_color(chaos)
     let fog_col: u32 = if chaos > 0.25 { lerp_rgba(bot_c, pack_rgba(244, 178, 122), clamp_f32((chaos - 0.25) * 1.1, 0.0, 0.55)) } else { bot_c }
 
     // Clear inverse-Z buffer to 0.0 so Pass 1 Buildings early-Z occlude 35-50% of Pass 2 ground pixels!
@@ -1200,10 +1085,6 @@ pub fn render_frame(mut f: [f32], mut u: [u32]) {
     while zi < FB_PIXELS { f[OFF_ZBUF + zi] = 0.0; zi += 1 }
     if f.len() < F_MEM_LEN { return }
 
-    // Store shared frame render context in state[160..164]
-    f[ST_RC_CX] = cam_x
-    f[ST_RC_CY] = cam_y
-    f[ST_RC_CZ] = cam_z
     f[ST_RC_FOG] = std.f32.from_bits(fog_col)
     f[ST_RC_SPAG] = 0.0
 
@@ -1227,7 +1108,12 @@ pub fn render_frame(mut f: [f32], mut u: [u32]) {
 
     // === PASS 2: EARLY-Z OCCLUDED RAYCAST GROUND & BLACK-HOLE LENSING ===
     if f.len() < F_MEM_LEN || u.len() < U_MEM_LEN { return }
-    render_raycast_ground(mut u, mut f, top_c, bot_c, fog_col, cam_x, cam_y, cam_z, cam_dist, hx, hz, hr, f[ST_GULP], chaos, elapsed, is_title)
+    render_raycast_ground(mut u, mut f)
+    if phase == PHASE_SWEEP && f[ST_PHASE_T] >= 4.0 && f[ST_EATEN] >= (bl_cnt + pr_cnt + vh_cnt + cr_cnt).to_f32() {
+        f[ST_GLOBE_READY] = 1.0
+        apply_outlines_and_grade(f, mut u, 0.0, 1.0, false)
+        return
+    }
 
     // === PASS 2.5: PURE-GROUND CONTACT SHADOWS (never darkens buildings or pit!) ===
     let bi_sh: u64 = 0
@@ -1236,13 +1122,10 @@ pub fn render_frame(mut f: [f32], mut u: [u32]) {
         let b_sh: u64 = OFF_BLDG + bi_sh * BLDG_STRIDE
         let st: u32 = f[b_sh + BF_STATE].to_u32()
         if st != ES_SWALLOWED && st != ES_PULLING {
-            let kind: u32 = f[b_sh + BF_KIND].to_u32()
-            if kind != BK_CORE && kind != BK_CRUST {
-                let ox: f32 = f[b_sh + BF_X]; let oz: f32 = f[b_sh + BF_Z]
-                let rad: f32 = f[b_sh + BF_RADIUS]
-                if in_vis(ox, oz, vis_x0, vis_x1, vis_z0, vis_z1, rad + 16.0) {
-                    if is_title || !blocks_hole(f, b_sh) { draw_shadow_ellipse(mut u, f, ox, oz, rad * 0.95) }
-                }
+            let ox: f32 = f[b_sh + BF_X]; let oz: f32 = f[b_sh + BF_Z]
+            let rad: f32 = f[b_sh + BF_RADIUS]
+            if in_vis(ox, oz, vis_x0, vis_x1, vis_z0, vis_z1, rad + 16.0) {
+                if is_title || !blocks_hole(f, b_sh) { draw_shadow_ellipse(mut u, f, ox, oz, rad * 0.95) }
             }
         }
         bi_sh += 1
@@ -1284,7 +1167,7 @@ pub fn render_frame(mut f: [f32], mut u: [u32]) {
                 let ox: f32 = f[c_sh + CF_X]; let oz: f32 = f[c_sh + CF_Z]
                 let kind: u32 = f[c_sh + CF_KIND].to_u32()
                 if ox >= vis_x0 && ox <= vis_x1 && oz >= vis_z0 && oz <= vis_z1 {
-                    let (_, _, cz_sh) = to_cam_space(ox, 0.0, oz, cam_x, cam_y, cam_z)
+                    let (_, _, cz_sh) = to_cam_space(f, ox, 0.0, oz)
                     if cz_sh > 0.8 && cz_sh < 55.0 {
                         draw_shadow_ellipse(mut u, f, ox, oz, if kind == CK_PED { 0.48 } else if kind == CK_GOOSE { 0.42 } else { 0.32 })
                     }
@@ -1310,7 +1193,7 @@ pub fn render_frame(mut f: [f32], mut u: [u32]) {
             let spag: f32 = if st == ES_PULLING { f[pb + PF_SWALLOW_T] } else { 0.0 }
             let r_a: f32 = f[pb + PF_ROT]
             if !(cam_dist > 76.0 && rad < 1.15 && kind != PRK_TREE) {
-                let fcz: f32 = frustum_cz(ox, 0.0, oz, rad + 2.5, ph_p * 0.6 + 1.5, cam_x, cam_y, cam_z)
+                let fcz: f32 = frustum_cz(f, ox, 0.0, oz, rad + 2.5, ph_p * 0.6 + 1.5)
                 if fcz > 0.0 {
                     let px_m: f32 = CAM_FOCAL / fcz
                     f[ST_RC_SPAG] = spag
@@ -1487,7 +1370,7 @@ pub fn render_frame(mut f: [f32], mut u: [u32]) {
             let vk: u32 = f[vb + VF_KIND].to_u32()
             let vc: u32 = std.f32.to_bits(f[vb + VF_COLOR])
             let sp_v: f32 = if st == ES_PULLING { f[vb + VF_SWALLOW_T] } else { 0.0 }
-            let fcz: f32 = frustum_cz(ox, oy, oz, 5.0, 2.0, cam_x, cam_y, cam_z)
+            let fcz: f32 = frustum_cz(f, ox, oy, oz, 5.0, 2.0)
             if fcz > 0.0 {
                 f[ST_RC_SPAG] = sp_v
                 draw_vehicle_3d(mut u, mut f, ox, oy, oz, cos_f32(rot), sin_f32(rot), vk, vc, elapsed, CAM_FOCAL / fcz)
@@ -1517,7 +1400,7 @@ pub fn render_frame(mut f: [f32], mut u: [u32]) {
                         let fall: f32 = f[cb + CF_FALL]
                         let pose: u32 = if fall > 0.0 { ES_TORN } else { st }
                         let bob: f32 = if pose == ES_TORN { 0.0 } else { abs_f32(sin_f32(ph)) * (if st == ES_FLEEING { 0.18 } else { 0.06 }) }
-                        let (cx_s, cy_s, cz_s) = to_cam_space(ox, oy + bob, oz, cam_x, cam_y, cam_z)
+                        let (cx_s, cy_s, cz_s) = to_cam_space(f, ox, oy + bob, oz)
                         if cz_s > 0.8 && abs_f32(cx_s) < cz_s * 0.78 + 2.5 && abs_f32(cy_s) < cz_s * 0.46 + 2.5 {
                             if f.len() < F_MEM_LEN { break }
                             f[ST_RC_SPAG] = if st == ES_PULLING { tear } else { 0.0 }
@@ -1594,7 +1477,7 @@ pub fn render_frame(mut f: [f32], mut u: [u32]) {
                 let pit_c: f32 = f[chb + CHF_PITCH]
                 let c1_c: u32 = std.f32.to_bits(f[chb + CHF_COL1])
                 let c2_c: u32 = std.f32.to_bits(f[chb + CHF_COL2])
-                let (ch_cx, ch_cy, ch_cz) = to_cam_space(cx_c, cy_c, cz_c, cam_x, cam_y, cam_z)
+                let (ch_cx, ch_cy, ch_cz) = to_cam_space(f, cx_c, cy_c, cz_c)
                 let br_c: f32 = max_f32(sx_c, sy_c) * 1.48 + 4.5
                 if ch_cz + br_c >= 0.65 && abs_f32(ch_cx) <= (ch_cz + br_c) * 0.76 + br_c && abs_f32(ch_cy) <= (ch_cz + br_c) * 0.44 + br_c {
                     let min_ch_cz: f32 = if cam_dist > 54.0 { cam_dist * 0.60 } else { max_f32(8.0, cam_dist * 0.26) }
@@ -1641,7 +1524,7 @@ pub fn render_frame(mut f: [f32], mut u: [u32]) {
                 let vy_p: f32 = f[OFF_VY + di]
                 let vz_p: f32 = f[OFF_VZ + di]
                 let pcol: u32 = u[OFF_PCOL + di]
-                let (cx, cy, cz) = to_cam_space(wx, wy_p, wz, cam_x, cam_y, cam_z)
+                let (cx, cy, cz) = to_cam_space(f, wx, wy_p, wz)
                 if cz > 0.65 {
                     let iz: f32 = CAM_FOCAL / cz
                     let sxf: f32 = 480.0 + cx * iz
@@ -1662,7 +1545,7 @@ pub fn render_frame(mut f: [f32], mut u: [u32]) {
                             let twx: f32 = wx - vx_p * 0.095
                             let twy: f32 = max_f32(0.05, wy_p - vy_p * 0.095)
                             let twz: f32 = wz - vz_p * 0.095
-                            let (tcx, tcy, tcz) = to_cam_space(twx, twy, twz, cam_x, cam_y, cam_z)
+                            let (tcx, tcy, tcz) = to_cam_space(f, twx, twy, twz)
                             let tiz: f32 = if tcz > 0.65 { CAM_FOCAL / tcz } else { iz }
                             let sdx: f32 = clamp_f32((480.0 + tcx * tiz) - sxf, -rad_f * 3.4, rad_f * 3.4)
                             let sdy: f32 = clamp_f32((270.0 - tcy * tiz) - syf, -rad_f * 3.4, rad_f * 3.4)
@@ -1738,7 +1621,7 @@ pub fn render_frame(mut f: [f32], mut u: [u32]) {
     }
 
     // === PASS 6.5: CRISP STYLIZED FLUID SURFACE RECONSTRUCTION ===
-    let (hpx, hpy, hcz) = to_cam_space(hx, 0.0, hz, cam_x, cam_y, cam_z)
+    let (hpx, hpy, hcz) = to_cam_space(f, hx, 0.0, hz)
     if f.len() < F_MEM_LEN || u.len() < U_MEM_LEN { return }
     let h_inv_z: f32 = if hcz > 0.5 { CAM_FOCAL / hcz } else { CAM_FOCAL }
     let hsx: f32 = 480.0 + hpx * h_inv_z

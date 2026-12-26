@@ -1,6 +1,6 @@
 namespace blood_horizon
 
-test "masterplanned 15x15 city keeps zero buildings on roads and populates 3800 crowd + 640 vehicles with zero initial overlap" {
+test "coastal city keeps buildings off roads, traffic on lanes and the crowd clear of spawn" {
     let f = Vec.with_capacity<f32>(F_MEM_LEN)
     let u = Vec.with_capacity<u32>(U_MEM_LEN)
     for _ in 0..F_MEM_LEN { f.push(0.0) }
@@ -9,20 +9,21 @@ test "masterplanned 15x15 city keeps zero buildings on roads and populates 3800 
     let cnt = bh_init(mut f.items.slice_mut(0, F_MEM_LEN), mut u.items.slice_mut(0, U_MEM_LEN), 42, 72)
     assert cnt == 3800
     assert f[ST_VEH_COUNT] == 640.0
-    assert f[ST_BLDG_COUNT] > 350.0
+    assert f[ST_BLDG_COUNT] == 344.0
     let bi: u64 = 0
     while bi < f[ST_BLDG_COUNT].to_u64() {
         let b: u64 = OFF_BLDG + bi * BLDG_STRIDE
-        let kind: u32 = f[b + BF_KIND].to_u32()
-        if kind <= BK_SKYSCRAPER {
-            assert !is_on_road(f[b + BF_X], f[b + BF_Z])
-        }
+        assert !is_on_road(f[b + BF_X], f[b + BF_Z])
+        let x: f32 = abs_f32(f[b + BF_X]) + f[b + BF_W] * 0.5
+        let z: f32 = abs_f32(f[b + BF_Z]) + f[b + BF_D] * 0.5
+        assert x * x + z * z <= CITY_R * CITY_R
         bi += 1
     }
     let vi: u64 = 0
     while vi < f[ST_VEH_COUNT].to_u64() {
         let b: u64 = OFF_VEH + vi * VEH_STRIDE
         assert is_on_road(f[b + VF_X], f[b + VF_Z])
+        assert f[b + VF_X] * f[b + VF_X] + f[b + VF_Z] * f[b + VF_Z] <= CITY_R * CITY_R
         vi += 1
     }
     let ci: u64 = 0
@@ -75,13 +76,13 @@ test "undersized black hole cannot clip into fountain or buildings, and tearing 
 }
 
 test "audio synth produces finite non-zero samples for calm and thrash metal" {
-    let f = Vec.with_capacity<f32>(OFF_PILE)
-    for _ in 0..OFF_PILE { f.push(0.0) }
-    init_audio(mut f.items.slice_mut(0, OFF_PILE), 77)
+    let f = Vec.with_capacity<f32>(AUDIO_END)
+    for _ in 0..AUDIO_END { f.push(0.0) }
+    init_audio(mut f.items.slice_mut(0, AUDIO_END), 77)
     f[ST_PHASE] = PHASE_PLAY.to_f32()
     f[ST_RADIUS] = 1.0
     f[ST_CHAOS] = 0.0
-    let _ = bh_audio(mut f.items.slice_mut(0, OFF_PILE), 1024)
+    let _ = bh_audio(mut f.items.slice_mut(0, AUDIO_END), 1024)
     let peak_calm: f32 = 0.0
     for i in 0..1024u64 {
         let s = f[OFF_PCM + i]
@@ -93,8 +94,9 @@ test "audio synth produces finite non-zero samples for calm and thrash metal" {
 
     f[ST_RADIUS] = 68.0
     f[ST_CHAOS] = 1.0
-    push_audio_event(mut f.items.slice_mut(0, OFF_PILE), EV_SWALLOW, 0.7, 0.9, 1.0)
-    let _ = bh_audio(mut f.items.slice_mut(0, OFF_PILE), 1024)
+    f[ST_ELAPSED] = 90.0
+    push_audio_event(mut f.items.slice_mut(0, AUDIO_END), EV_SWALLOW, 0.7, 0.9, 1.0)
+    let _ = bh_audio(mut f.items.slice_mut(0, AUDIO_END), 1024)
     let peak_metal: f32 = 0.0
     for i in 0..1024u64 {
         let s = f[OFF_PCM + i]
@@ -105,24 +107,25 @@ test "audio synth produces finite non-zero samples for calm and thrash metal" {
     assert peak_metal > 0.05
 }
 
-test "metal enters in the park even when growth is slow, but the title stays calm" {
-    let f = Vec.with_capacity<f32>(OFF_PILE)
-    for _ in 0..OFF_PILE { f.push(0.0) }
-    init_audio(mut f.items.slice_mut(0, OFF_PILE), 77)
+test "title stays calm and the peaceful opening lasts past thirty seconds of play" {
+    let f = Vec.with_capacity<f32>(AUDIO_END)
+    for _ in 0..AUDIO_END { f.push(0.0) }
+    init_audio(mut f.items.slice_mut(0, AUDIO_END), 77)
     f[ST_RADIUS] = R_START
-    f[ST_ELAPSED] = 20.0
+    f[ST_ELAPSED] = 90.0
     for _ in 0..16u64 {
-        let _ = bh_audio(mut f.items.slice_mut(0, OFF_PILE), 1024)
+        let _ = bh_audio(mut f.items.slice_mut(0, AUDIO_END), 1024)
     }
     assert f[OFF_AUDIO + AU_CHIME_FREQ] > 0.0
     assert f[OFF_AUDIO + AU_GTR_FREQ] == 0.0
 
     f[ST_PHASE] = PHASE_PLAY.to_f32()
-    for i in 0..390u64 {
+    for i in 0..3100u64 {
         f[ST_ELAPSED] = i.to_f32() * (1024.0 / 44100.0)
-        let _ = bh_audio(mut f.items.slice_mut(0, OFF_PILE), 1024)
-        if i == 86 { assert f[OFF_AUDIO + AU_GTR_FREQ] == 0.0 }
-        if i == 215 { assert f[OFF_AUDIO + AU_GTR_FREQ] > 0.0 }
+        let _ = bh_audio(mut f.items.slice_mut(0, AUDIO_END), 1024)
+        if f[ST_ELAPSED] <= 32.0 { assert f[OFF_AUDIO + AU_BPM] == 102.0 }
+        if f[ST_ELAPSED] < 42.0 { assert f[OFF_AUDIO + AU_GTR_FREQ] == 0.0 }
+        if f[ST_ELAPSED] > 52.0 { assert f[OFF_AUDIO + AU_GTR_FREQ] > 0.0 }
     }
     assert f[OFF_AUDIO + AU_BPM] > 175.0
     assert f[OFF_AUDIO + AU_CHIME_ENV] < 0.002
@@ -130,59 +133,171 @@ test "metal enters in the park even when growth is slow, but the title stays cal
     assert f[ST_CHAOS] == 0.0
 }
 
-test "a movement-only demo reaches the core in two to three minutes" {
+test "a movement-only run clears the city and eats the planet in four to five minutes" {
     let f = Vec.with_capacity<f32>(F_MEM_LEN)
     let u = Vec.with_capacity<u32>(U_MEM_LEN)
     for _ in 0..F_MEM_LEN { f.push(0.0) }
     for _ in 0..U_MEM_LEN { u.push(0) }
-    let _ = bh_init(mut f.items.slice_mut(0, F_MEM_LEN), mut u.items.slice_mut(0, U_MEM_LEN), 42, 98)
+    let _ = bh_init(mut f.items.slice_mut(0, F_MEM_LEN), mut u.items.slice_mut(0, U_MEM_LEN), 42, 94)
+    let city: f32 = f[ST_CROWD_COUNT] + f[ST_BLDG_COUNT] + f[ST_VEH_COUNT] + f[ST_PROP_COUNT]
     step_sim(mut f.items.slice_mut(0, F_MEM_LEN), mut u.items.slice_mut(0, U_MEM_LEN), IN_START, 0.0, 0.0, 0.05)
-    // Turn every two seconds. The route widens naturally as movement speeds up.
     let directions: [u32; 4] = [IN_RIGHT, IN_UP, IN_LEFT, IN_DOWN]
-    for i in 0..3600u64 {
-        let home: bool = f[ST_RADIUS] >= R_CORE_UNLOCK
-        let keys: u32 = if home { 0 } else { directions[(i / 40) % 4] }
-        let dx: f32 = if home { -f[ST_HX] } else { 0.0 }
-        let dz: f32 = if home { -f[ST_HZ] } else { 0.0 }
-        step_sim(mut f.items.slice_mut(0, F_MEM_LEN), mut u.items.slice_mut(0, U_MEM_LEN), keys, dx, dz, 0.05)
-        if f[ST_PHASE] == PHASE_IMPLODE.to_f32() { break }
+    let stage: u32 = PHASE_PLAY
+    for i in 0..6000u64 {
+        let keys: u32 = if stage == PHASE_PLAY { directions[(i / 40) % 4] } else { 0 }
+        step_sim(mut f.items.slice_mut(0, F_MEM_LEN), mut u.items.slice_mut(0, U_MEM_LEN), keys, 0.0, 0.0, 0.05)
+        let phase: u32 = f[ST_PHASE].to_u32()
+        if phase != stage {
+            assert phase == stage + 1
+            stage = phase
+            if stage == PHASE_IMPLODE {
+                assert f[ST_EATEN] == city && f[ST_RADIUS] == R_SWEEP
+                assert f[ST_CAM_DIST] == BREAK_DIST && f[ST_HX] == 0.0 && f[ST_HZ] == 0.0
+                for j in 0..f[ST_CROWD_COUNT].to_u64() { assert f[OFF_CROWD + j * CROWD_STRIDE + CF_STATE] == ES_SWALLOWED.to_f32() }
+                for j in 0..f[ST_VEH_COUNT].to_u64() { assert f[OFF_VEH + j * VEH_STRIDE + VF_STATE] == ES_SWALLOWED.to_f32() }
+                for j in 0..f[ST_BLDG_COUNT].to_u64() { assert f[OFF_BLDG + j * BLDG_STRIDE + BF_STATE] == ES_SWALLOWED.to_f32() }
+                for j in 0..f[ST_PROP_COUNT].to_u64() { assert f[OFF_PROP + j * PROP_STRIDE + PF_STATE] == ES_SWALLOWED.to_f32() }
+            }
+            if stage == PHASE_BLACK { assert f[ST_EATEN] == city + 1.0 }
+        }
+        if stage == PHASE_WIN { break }
     }
-    assert f[ST_PHASE] == PHASE_IMPLODE.to_f32()
-    assert f[ST_ELAPSED] >= 120.0 && f[ST_ELAPSED] <= 180.0
-    assert f[ST_TIER] == 5.0
+    let elapsed: f32 = f[ST_ELAPSED]
+    assert stage == PHASE_WIN && elapsed >= 240.0 && elapsed <= 300.0
+    assert f[ST_TIER] == 5.0 && f[ST_ACTIVE_PTS] == 0.0
+    for _ in 0..50u64 {
+        step_sim(mut f.items.slice_mut(0, F_MEM_LEN), mut u.items.slice_mut(0, U_MEM_LEN), IN_UP, 0.0, 0.0, 0.05)
+    }
+    assert f[ST_ELAPSED] == elapsed && f[ST_EATEN] == city + 1.0
+    assert f[ST_ACTIVE_PTS] > 0.0 && f[OFF_PILE + 480] > 0.0
+    let _ = bh_init(mut f.items.slice_mut(0, F_MEM_LEN), mut u.items.slice_mut(0, U_MEM_LEN), 99, 94)
+    assert f[ST_PHASE] == PHASE_TITLE.to_f32() && f[ST_RADIUS] == R_START
+    assert f[ST_BREAK_COUNT] == 0.0 && f[ST_EATEN] == 0.0 && f[ST_ELAPSED] == 0.0
 }
 
-test "full escalation triggers timeline slow-mo, reaches spew finale and fills pile heightmap" {
+test "the last bite is followed by silent black frames and then the score screen" {
     let f = Vec.with_capacity<f32>(F_MEM_LEN)
     let u = Vec.with_capacity<u32>(U_MEM_LEN)
     for _ in 0..F_MEM_LEN { f.push(0.0) }
     for _ in 0..U_MEM_LEN { u.push(0) }
-
-    let _ = bh_init(mut f.items.slice_mut(0, F_MEM_LEN), mut u.items.slice_mut(0, U_MEM_LEN), 99, 72)
-    let _ = bh_tick(mut f.items.slice_mut(0, F_MEM_LEN), mut u.items.slice_mut(0, U_MEM_LEN), IN_START, 0.0, 0.0, 0.04)
-    let _ = bh_tick(mut f.items.slice_mut(0, F_MEM_LEN), mut u.items.slice_mut(0, U_MEM_LEN), IN_QA_GROW, 0.0, 0.0, 0.04)
-    let _ = bh_tick(mut f.items.slice_mut(0, F_MEM_LEN), mut u.items.slice_mut(0, U_MEM_LEN), 0, 0.0, 0.0, 0.04)
-    assert f[ST_TIME_SCALE] < 0.85
-
-    f[ST_HX] = 500.0
-    f[ST_HZ] = 500.0
-    f[ST_MULT] = 5.0
-    f[ST_MULT_TIMER] = 1.65
-    for _ in 0..38u64 {
-        let _ = bh_tick(mut f.items.slice_mut(0, F_MEM_LEN), mut u.items.slice_mut(0, U_MEM_LEN), 0, 0.0, 0.0, 0.05)
+    let _ = bh_init(mut f.items.slice_mut(0, F_MEM_LEN), mut u.items.slice_mut(0, U_MEM_LEN), 99, 94)
+    step_sim(mut f.items.slice_mut(0, F_MEM_LEN), mut u.items.slice_mut(0, U_MEM_LEN), IN_START, 0.0, 0.0, 0.05)
+    for i in 0..4u32 {
+        step_sim(mut f.items.slice_mut(0, F_MEM_LEN), mut u.items.slice_mut(0, U_MEM_LEN), IN_QA_GROW, 0.0, 0.0, 0.05)
+        if i == 1 { assert f[ST_TIME_SCALE] < 0.85 }
     }
-    assert f[ST_MULT] == 1.0
-
-    f[ST_RADIUS] = 185.0
-    f[ST_TARGET_RADIUS] = 185.0
-    f[ST_HX] = 0.0
-    f[ST_HZ] = 0.0
-    for _ in 0..90u64 {
-        let _ = bh_tick(mut f.items.slice_mut(0, F_MEM_LEN), mut u.items.slice_mut(0, U_MEM_LEN), 0, 0.0, 0.0, 0.05)
+    assert f[ST_PHASE] == PHASE_SWEEP.to_f32()
+    assert f[ST_CAM_DIST] > BREAK_DIST
+    for _ in 0..205u32 {
+        step_sim(mut f.items.slice_mut(0, F_MEM_LEN), mut u.items.slice_mut(0, U_MEM_LEN), 0, 0.0, 0.0, 0.05)
+        if f[ST_PHASE] == PHASE_BLACK.to_f32() { break }
     }
-    assert f[ST_PHASE] == PHASE_SPEW.to_f32()
-    assert f[OFF_PILE + 480] > 0.0
-    assert u[OFF_FB + 480 + 60 * FB_W] != 0
+    let frames: u32 = 0
+    while f[ST_PHASE] == PHASE_BLACK.to_f32() && frames < 24 {
+        render_frame(mut f.items.slice_mut(0, F_MEM_LEN), mut u.items.slice_mut(0, U_MEM_LEN))
+        for j in 0..FB_PIXELS { assert u[OFF_FB + j] == 0xFF00_0000 }
+        let _ = bh_audio(mut f.items.slice_mut(0, F_MEM_LEN), 1024)
+        for j in 0..1024u64 { assert f[OFF_PCM + j] == 0.0 }
+        step_sim(mut f.items.slice_mut(0, F_MEM_LEN), mut u.items.slice_mut(0, U_MEM_LEN), IN_SPLASH, 480.0, 210.0, 0.05)
+        frames += 1
+    }
+    assert frames == 14 && f[ST_PHASE] == PHASE_WIN.to_f32()
+    let shown: u32 = bh_tick(mut f.items.slice_mut(0, F_MEM_LEN), mut u.items.slice_mut(0, U_MEM_LEN), 0, 0.0, 0.0, 0.05)
+    assert shown > 0 && u[OFF_FB + 480 + 18 * FB_W] != 0xFF00_0000
+}
+
+test "taps scatter particles, dragging deflects them and settled pieces only land once" {
+    let f = Vec.with_capacity<f32>(F_MEM_LEN)
+    let u = Vec.with_capacity<u32>(U_MEM_LEN)
+    for _ in 0..F_MEM_LEN { f.push(0.0) }
+    for _ in 0..U_MEM_LEN { u.push(0) }
+    f[ST_PHASE] = PHASE_WIN.to_f32()
+    f[ST_PHASE_T] = 12.0
+    f[ST_ELAPSED] = 245.0
+    f[ST_EARTH_Y] = 300.0
+    f[ST_ACTIVE_PTS] = 1.0
+    u[OFF_PMETA] = PK_SPEW_ITEM
+    f[OFF_PX] = 210.0; f[OFF_PY] = 539.0
+    for _ in 0..15u32 {
+        step_sim(mut f.items.slice_mut(0, F_MEM_LEN), mut u.items.slice_mut(0, U_MEM_LEN), 0, 0.0, 0.0, 0.01)
+    }
+    let mass: f32 = 0.0
+    for j in 0..FB_W { mass += f[OFF_PILE + j] }
+    assert abs_f32(mass - 2.35) < 0.001
+
+    for j in 0..3u64 {
+        f[OFF_PX + j] = 420.0 + j.to_f32() * 120.0
+        f[OFF_PY + j] = 210.0
+        f[OFF_VX + j] = 0.0; f[OFF_VY + j] = 0.0
+    }
+    step_sim(mut f.items.slice_mut(0, F_MEM_LEN), mut u.items.slice_mut(0, U_MEM_LEN), IN_SPLASH, 480.0, 210.0, 0.02)
+    assert f[OFF_VX] < -450.0 && f[OFF_VX + 1] > 450.0 && f[OFF_VX + 2] == 0.0
+    assert f[OFF_VY] < 0.0 && f[OFF_VY + 2] > 0.0
+    step_sim(mut f.items.slice_mut(0, F_MEM_LEN), mut u.items.slice_mut(0, U_MEM_LEN), IN_HOLD, 620.0, 210.0, 0.02)
+    assert f[OFF_VX + 2] > 0.0
+    for j in 265..335u64 { f[OFF_PILE + j] = 70.0 }
+    let before: f32 = f[ST_ACTIVE_PTS]
+    step_sim(mut f.items.slice_mut(0, F_MEM_LEN), mut u.items.slice_mut(0, U_MEM_LEN), IN_SPLASH, 300.0, 495.0, 0.02)
+    assert f[OFF_PILE + 300] < 44.0 && f[ST_ACTIVE_PTS] > before + 100.0
+    let ey: f32 = f[ST_EARTH_Y]
+    step_sim(mut f.items.slice_mut(0, F_MEM_LEN), mut u.items.slice_mut(0, U_MEM_LEN), IN_SPLASH, 480.0, ey, 0.02)
+    assert f[ST_EARTH_VY] < 0.0 && f[ST_ELAPSED] == 245.0 && f[ST_PHASE] == PHASE_WIN.to_f32()
+}
+
+test "the camera and the globe agree from the park to the shore" {
+    let f: [f32; 256] = [0.0; 256]
+    f[ST_PHASE] = PHASE_PLAY.to_f32()
+    for view in 0..3u32 {
+        f[ST_CAM_X] = view.to_f32() * 154.0
+        f[ST_CAM_Z] = view.to_f32() * -91.0
+        f[ST_CAM_DIST] = if view == 0 { 22.0 } else if view == 1 { 367.0 } else { 838.0 }
+        place_camera(mut f)
+        for j in 0..16u32 {
+            let wx: f32 = 345.0 * cos_f32(j.to_f32())
+            let wz: f32 = 345.0 * sin_f32(j.to_f32())
+            let (x, sy, d) = to_cam_space(f, wx, 0.0, wz)
+            let y: f32 = sy * f[ST_RC_COS] + (f[ST_RC_D] - d) * f[ST_RC_SIN]
+            let z: f32 = (f[ST_RC_D] - d) * f[ST_RC_COS] - sy * f[ST_RC_SIN]
+            let r: f32 = sqrt_f32(x * x + (y + PLANET_R) * (y + PLANET_R) + z * z)
+            assert abs_f32(r - PLANET_R) < 0.001
+            let (px, pz) = surface_coords(x, y, z, f[ST_RC_X], f[ST_RC_Z], f[ST_RC_SCALE])
+            assert abs_f32(px - wx) < 0.001 && abs_f32(pz - wz) < 0.001
+        }
+    }
+}
+
+test "the last intact globe and the first fracture frame match pixel for pixel" {
+    let f = Vec.with_capacity<f32>(F_MEM_LEN)
+    let u = Vec.with_capacity<u32>(U_MEM_LEN)
+    let saved = Vec.with_capacity<u32>(FB_PIXELS)
+    for _ in 0..F_MEM_LEN { f.push(0.0) }
+    for _ in 0..U_MEM_LEN { u.push(0) }
+    f[ST_PHASE] = PHASE_SWEEP.to_f32()
+    f[ST_TIME_SCALE] = 1.0; f[ST_CHAOS] = 1.0; f[ST_ELAPSED] = 245.0
+    f[ST_CAM_DIST] = BREAK_DIST; f[ST_RADIUS] = R_SWEEP
+    f[ST_PHASE_T] = 4.14
+    render_frame(mut f.items.slice_mut(0, F_MEM_LEN), mut u.items.slice_mut(0, U_MEM_LEN))
+    for i in 0..FB_PIXELS { saved.push(u[OFF_FB + i]) }
+    f[ST_PHASE] = PHASE_IMPLODE.to_f32()
+    f[ST_PHASE_T] = 0.0
+    render_frame(mut f.items.slice_mut(0, F_MEM_LEN), mut u.items.slice_mut(0, U_MEM_LEN))
+    assert f[ST_BREAK_COUNT] > 110000.0 && f[ST_BREAK_COUNT] < 262144.0
+    for i in 0..FB_PIXELS { assert saved[i] == u[OFF_FB + i] }
+
+    // Slabs should leave the silhouette while the throat stays empty.
+    f[ST_PHASE_T] = 2.6
+    render_frame(mut f.items.slice_mut(0, F_MEM_LEN), mut u.items.slice_mut(0, U_MEM_LEN))
+    let moved: u64 = 0
+    for i in 0..FB_PIXELS {
+        let x: f32 = (i % FB_W).to_f32() - 480.0
+        let y: f32 = (i / FB_W).to_f32() - 270.0
+        if x * x + y * y > 48400.0 && f[OFF_ZBUF + i] > 0.0 { moved += 1 }
+        if x * x + y * y < 6400.0 { assert (u[OFF_FB + i] & 255) < 8 }
+    }
+    assert moved > 500
+    f[ST_PHASE_T] = BREAK_TIME
+    render_frame(mut f.items.slice_mut(0, F_MEM_LEN), mut u.items.slice_mut(0, U_MEM_LEN))
+    for i in 0..FB_PIXELS { assert u[OFF_FB + i] == 0xFF00_0000 }
 }
 
 test "released people and animals stay torn until swallowed, but uninjured agents can flee" {
