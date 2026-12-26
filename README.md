@@ -1,6 +1,6 @@
 # Blood Horizon
 
-**Blood Horizon** is a 60+ FPS, software-rendered 3D black-hole city-devouring game written in **100% pure [Blood](https://github.com/anomalyco/blood)** (`7,423` lines across 11 modules, zero external packages, zero WebAssembly imports) that compiles to a freestanding **`99,694`-byte (`97.36 KiB` / `99.69 KB`)** WebAssembly binary (**`51,176` bytes gzipped**).
+**Blood Horizon** is a 60+ FPS, software-rendered 3D black-hole city-devouring game written in **100% pure [Blood](https://github.com/anomalyco/blood)** (`7,428` lines across 11 modules, zero external packages, zero WebAssembly imports) that compiles to a freestanding **`99,828`-byte (`97.49 KiB` / `99.83 KB`)** WebAssembly binary (**`51,235` bytes gzipped**).
 
 Everything—the 3D triangle rasterizer, inverse-Z buffer, analytical raycast city & Kerr black-hole gravitational lensing shader, 5-tap screen-space metaball blood fluid solver, 3,800-agent spatial-grid crowd AI, 640-vehicle lane traffic simulation, multi-stage destruction & spaghettification physics, analytical SDF vector font & HUD renderer, and 44.1 kHz procedural thrash-metal + SFX synthesizer—lives inside `game.wasm`.
 
@@ -18,8 +18,8 @@ The file sizes reflect the current build. Timing measurements are from the origi
 
 | Metric | Baseline (`c546014`) | Final Build | Improvement |
 | :--- | ---: | ---: | ---: |
-| **Raw `game.wasm` size** | `195,848 B` (`191.26 KiB`) | **`99,694 B`** (`97.36 KiB` / `99.69 KB`) | **-49.1%** |
-| **Gzip `game.wasm` size** | `82,636 B` (`80.70 KiB`) | **`51,176 B`** (`49.98 KiB`) | **-38.1%** |
+| **Raw `game.wasm` size** | `195,848 B` (`191.26 KiB`) | **`99,828 B`** (`97.49 KiB` / `99.83 KB`) | **-49.0%** |
+| **Gzip `game.wasm` size** | `82,636 B` (`80.70 KiB`) | **`51,235 B`** (`50.03 KiB`) | **-38.0%** |
 | **World generation (`bh_init`)** | `32.66 ms` | **`3.48 ms`** | **9.4× faster** |
 | **WASM `bh_tick` (525-frame, 5-stage V8 benchmark)** | `51.75 ms` mean (`0.0% <= 16.67 ms`) | **`11.27–13.12 ms`** mean (`89.5–99.8% <= 16.67 ms`) | **4.0–4.6× faster** |
 | **Live Browser Telemetry (Chrome)** | — | **99–101 FPS** (early play) / **72–83 FPS** (61.2m downtown, 30.7k tris, 5.6k pts) | **Sustained 60+ FPS** |
@@ -45,21 +45,21 @@ Package {
 }
 ```
 
-[`index.html`](index.html) (183 lines) is strictly a zero-logic browser harness: it fetches `game.wasm`, instantiates it with an empty import object (`WebAssembly.instantiate(bytes, {})`), allocates the two linear-memory arenas via `blood_alloc`, forwards keyboard/pointer input bits to `bh_tick`, copies the `960×540` RGBA framebuffer with `ctx.putImageData`, and copies 1024-sample mono `Float32Array` chunks from `bh_audio` into WebAudio. Zero rendering, physics, AI, math, or audio synthesis exists in JavaScript.
+[`index.html`](index.html) loads `game.wasm` with an empty import object, allocates the two memory arenas via `blood_alloc`, and forwards keyboard, pointer, and virtual joystick input to `bh_tick`. It displays the `960×540` RGBA framebuffer with `ctx.putImageData` and streams 1024-sample mono chunks from `bh_audio` to Web Audio. Pausing stops the browser's frame loop and suspends audio, preserving the current game state.
 
-### Module Map (`7,423` LOC of Pure Blood)
+### Module Map (`7,428` LOC of Pure Blood)
 
 | File | LOC | Role |
 | :--- | ---: | :--- |
 | [`src/main.blood`](src/main.blood) | 61 | Freestanding WASM exports: `bh_init`, `bh_tick`, `bh_audio`, `bh_root` |
-| [`src/constants.blood`](src/constants.blood) | 395 | Unified 2-arena memory layout, entity strides, world/physics/audio constants |
+| [`src/constants.blood`](src/constants.blood) | 396 | Unified 2-arena memory layout, entity strides, world/physics/audio constants |
 | [`src/math.blood`](src/math.blood) | 296 | Branchless trig (`sin_fast`), SWAR integer RGBA `lerp_rgba`/`scale_rgba`/`pack_rgba`, `rgb_at`, damped springs, easing, 2D noise, 2D/3D curl noise, PRNG |
 | [`src/world.blood`](src/world.blood) | 554 | Deterministic 15×15 masterplanned city generator (park, suburbs, midtown, skyline, 36 coastal cliffs, molten core, 640 vehicles, 3,800 crowd) |
 | [`src/collision.blood`](src/collision.blood) | 426 | Uniform 32×32 spatial hash grid (`[i32; 6400]`), AABB/circle push-out, hole wall sliding, O(1) crowd steering & 2-pass separation |
 | [`src/sim.blood`](src/sim.blood) | 1,413 | Core game loop: movement, slow-mo timeline & impact flash, multi-stage tearing (limbs/vehicles/buildings), 768 detached 3D chunks, blood grid advection, swap-remove particle pool, planetary spew finale |
 | [`src/gfx3d.blood`](src/gfx3d.blood) | 1,230 | Exact scanline-span inverse-Z triangle rasterizer, 3D spaghettification vertex warp, flat+fog+horizon face shading, boxes/frustums/spheres/tubes/umbrellas/roofs/cliffs, articulated characters, vehicles, chunks |
 | [`src/render.blood`](src/render.blood) | 1,819 | 10-pass software renderer: Early-Z buildings, analytical raycast ground & Kerr lensing, ground contact shadows, props/vehicles/crowd/chunks, 5-tap metaball fluid & reconstruction, fused depth outlines + vignette + grade |
-| [`src/hud.blood`](src/hud.blood) | 572 | Analytical SDF rounded cream cards, drop shadows, progress bars, and bytecode-driven geometric sans-serif SDF vector font |
+| [`src/hud.blood`](src/hud.blood) | 576 | Analytical SDF rounded cream cards, drop shadows, progress bars, touch and desktop prompts, and bytecode-driven geometric sans-serif SDF vector font |
 | [`src/audio.blood`](src/audio.blood) | 299 | 44.1 kHz procedural adaptive soundtrack (calm chimes -> thrash metal + lead solo + double kick + singularity drone) & 16-voice polyphonic SFX |
 | [`src/game_tests.blood`](src/game_tests.blood) | 358 | Native `blood test` verification suite (city layout, collision, ragdoll physics and rendering, building opacity, audio transition, demo duration, spew finale) |
 
@@ -130,7 +130,7 @@ Starting from the polished feature-complete baseline (`195,848 B` raw WASM, `51.
    - Fused depth outlines, framebuffer copy, vignette, and impact flash into a single pass (`apply_outlines_and_grade`) with pre-multiplied row vignette coefficients.
    - Eliminated per-pixel bounds-check waste in Pass 6 metaball splatting by skipping rows with `dy² >= r²` and incrementing `dx_f += 1.0`.
 
-### Getting Under 100 KB (`195,848 B -> 99,694 B`, -49.1%)
+### Getting Under 100 KB (`195,848 B -> 99,828 B`, -49.0%)
 
 Profiling the compiled WASM with custom section/function-size tooling revealed three primary size drivers: external dependencies, `f32.const` immediates (5 bytes each—over 4,500 in the binary!), and duplicated procedural code / aggressive LLVM inlining.
 
@@ -188,8 +188,10 @@ python3 -m http.server 8765
 ```
 
 ### Controls
-- **Move:** `WASD`, Arrow Keys, or click/touch and drag
-- **Start / Restart:** Click or press any key on title; `R` (or click on finale) to restart
-- **Toggle Telemetry HUD (`FPS / TRIS / CROWD / PTS`):** `F`
-- **Mute / Unmute Audio:** `M`
-- **QA Shortcuts:** `F8` grow black hole (`+30m`), `F9` warp between city zones
+- **Touch** — Tap to start or replay. Drag the lower-left joystick farther from the center to move faster. Release to stop.
+- **Pause and resume** — Tap the upper-right pause button, then **Resume**. On a keyboard, use `P` or `Esc`. Switching away from the game also pauses active play.
+- **Move** — Use `WASD`, the arrow keys, or drag on the game screen.
+- **Start and restart** — Click or press any key on the title screen. Press `R` or click the finale to restart.
+- **Telemetry** — Press `F` to toggle the `FPS / TRIS / CROWD / PTS` display.
+- **Audio** — Press `M` to mute or unmute.
+- **QA shortcuts** — Press `F8` to grow the black hole by 30 m or `F9` to warp between city zones.

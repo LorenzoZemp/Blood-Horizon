@@ -291,6 +291,7 @@ pub const ST_QA_WARP_IDX: u64 = 55
 pub const ST_MULT_POP: u64 = 56
 pub const ST_STREAK_BANNER: u64 = 57
 pub const ST_STREAK_TIMER: u64 = 58
+pub const ST_TOUCH_UI: u64 = 59
 pub const ST_ACC_COUNT: u64 = 45
 
 // Extended spring, timeline slow-mo, noise & chunk state (indices 128..159, outside audio ring 64..127)
