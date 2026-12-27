@@ -1,16 +1,27 @@
 # Blood Horizon
 
-Play as a black hole. Start with a pigeon in a park and grow until the planet breaks apart around you. A full active run takes about **4–5 minutes**.
+Play as a black hole. Start small in a park, swallow pigeons and grow until the planet breaks apart around you. A full active run takes about **4–5 minutes**.
 
 The 3D renderer, game logic, particle effects, HUD, music and sound effects run in one freestanding [Blood](https://github.com/anomalyco/blood) WebAssembly module. It has no host imports, asset downloads or external game packages.
 
+## Current build size
+
+The checked-in [game.wasm](game.wasm) is **96.29 KB**. The default build requires the raw module to stay below **100,000 bytes**.
+
 | Output | Bytes |
 | --- | ---: |
-| `game.wasm` | 96,286 |
-| `game.wasm` compressed with gzip | 53,374 |
-| Standalone HTML, including the browser controls and embedded game | 86,586 |
+| Raw `game.wasm` | 96,286 |
+| `game.wasm` compressed with `gzip -9 -n` | 53,374 |
+| Local server files (`index.html` and `game.wasm`, uncompressed) | 111,566 |
+| Standalone HTML with the compressed game embedded as Base64 | 86,586 |
 
-These sizes come from Blood 0.0.21 and Binaryen 134. The default build enforces a **strictly below 100,000 bytes** limit on the raw module.
+Blood 0.0.21 and Binaryen 134 produced this module. To check the sizes without rebuilding, run these commands from the repository root.
+
+```sh
+wc -c game.wasm index.html
+gzip -9 -n -c game.wasm | wc -c
+python3 tools/standalone.py | wc -c
+```
 
 ## Play locally
 
@@ -34,12 +45,12 @@ python3 tools/standalone.py > Blood-Horizon.html
 | Pause or resume | P, Escape or the touch pause button. Switching tabs pauses active play. |
 | Mute or unmute | M |
 | Restart | R, or select **Play Again** on the results screen |
-| City telemetry | F |
+| Toggle city telemetry | F shows FPS, triangles, crowd size and active particles. |
 | Test shortcuts | During city play, F8 adds 30 m and F9 cycles through city locations. Press F8 four times to preview the ending. |
 
 ## How a run unfolds
 
-1. **Grow in the park.** Start at 1.1 m and eat small objects. Larger obstacles block movement until the hole can swallow them. Keep moving to build a combo. The music stays peaceful for the first 32 seconds of play, with rhythm guitars entering around 47 seconds and reaching full strength around 66 seconds.
+1. **Grow in the park.** Start at 1.1 m and eat small objects. Larger obstacles block movement until the hole can swallow them. Swallow another object before the combo timer runs out to raise your multiplier, up to 99×. The music stays peaceful for the first 32 seconds of play, with rhythm guitars entering around 47 seconds and reaching full strength around 66 seconds.
 2. **Clear the city.** As you grow past 3, 9, 28 and 75 m, the camera pulls back from the streets to reveal the curved coastline and the globe. At 100 m, the last buildings, traffic, props and crowd spiral into the hole from anywhere on the island.
 3. **Swallow the planet.** As the streets spiral inward, the last objects disappear and glowing cracks spread from the hole. The crust breaks into pieces that tumble into the same opening. The picture and sound fade to black for about 0.7 seconds.
 4. **Play with the debris.** The hole spits the colors of the last objects you ate back onto the results screen. Try scattering the stream or digging through the pile. Your score, highest combo, count and time stay fixed until you restart.
@@ -57,17 +68,17 @@ blood test
 
 [build.sh](build.sh) compiles for `wasm32-unknown-unknown` using `--opt z`. After Binaryen optimizes the module, [pool_floats.py](tools/pool_floats.py) moves frequent five-byte `f32.const` instructions into private immutable globals. Sharing the original literals across functions keeps their exact values and saves space. The assembler validates the result before the size check replaces `game.wasm`.
 
-For debugging, `USE_WASM_OPT=0 ./build.sh` writes an unoptimized module and skips the size check. Run the default build again before packaging the game.
+For debugging, `USE_WASM_OPT=0 ./build.sh` still compiles with Blood’s `--opt z` but skips Binaryen, float pooling and the size check. It replaces `game.wasm`, so run the default build again before packaging the game.
 
 The [native tests](src/game_tests.blood) cover a movement-only run, the music transition, road placement, collisions, ragdolls, building transparency and globe projection. They also compare all 518,400 pixels at the start of the fracture, check for black frames and silence, and exercise particle impacts, the pile and restart state.
 
-To check the browser input handlers, run `node --test tools/test_controls.mjs` after building. This optional test uses the real module with simulated mouse and touch events in desktop, portrait and landscape layouts.
+To check the results screen controls, run `node --test tools/test_controls.mjs` with Node.js. The tests use the built module to check taps, drags, replay and mute persistence in desktop, portrait and landscape layouts.
 
 ## How it works
 
 ### City and simulation
 
-[world.blood](src/world.blood) clips the 15×15 street grid to the island. Traffic lanes follow chords of the coast. The city includes 3,800 pedestrians and animals, 640 vehicles, 344 buildings and a seed-dependent set of props. [collision.blood](src/collision.blood) uses a 32×32 spatial grid for obstacle and crowd queries. [sim.blood](src/sim.blood) handles growth, combos, hit effects, stage-by-stage destruction, particle motion and a 192×192 blood grid. A person or animal released mid-pull falls to the ground and retains any injuries when caught again.
+[world.blood](src/world.blood) clips a 15×15 grid of city blocks to the island. Sixteen roads run in each direction, with traffic lanes ending at the coast. The city includes 3,800 pedestrians and animals, 640 vehicles, 344 buildings and a seed-dependent set of props. [collision.blood](src/collision.blood) uses a 32×32 spatial grid for obstacle and crowd queries. [sim.blood](src/sim.blood) handles growth, combos, hit effects, stage-by-stage destruction, particle motion and a 192×192 blood grid. A person or animal released mid-pull falls to the ground and retains any injuries when caught again.
 
 ### Globe and renderer
 
@@ -102,14 +113,14 @@ To check the browser input handlers, run `node --test tools/test_controls.mjs` a
 
 ### Earlier optimization work
 
-The measurements below describe the earlier city-only optimization pass. They are historical reference points. The current build sizes are listed above.
+The original benchmarks compared the city-only baseline (`c546014`) with the first build under 100 KB (`1ff6f7a`). Both predate the globe and interactive results screen. See [Current build size](#current-build-size) for the shipped files.
 
-Starting from the polished feature-complete baseline (`195,848 B` raw WASM, `51.75 ms`/frame mean, `0.0%` at 60 FPS), we drove **both** binary size and frame time down systematically across 12 verified optimization waves while maintaining pixel-verified visual and effects parity across 5 deterministic game stages (`title`, `early_suburb`, `mid_grow`, `downtown_heavy`, `apocalypse_mega`).
+#### Frame time in the city
 
-#### Getting to 60+ FPS (`51.75 ms -> 11.27 ms`, 4.6× Faster)
+The 525-frame V8 benchmark covered five stages (`title`, `early_suburb`, `mid_grow`, `downtown_heavy`, `apocalypse_mega`). Mean frame time fell from 51.75 ms to 11.27–13.12 ms across runs. In the optimized build, 89.5–99.8% of frames took 16.67 ms or less.
 
 1. **Exact Scanline-Span Triangle Rasterizer (`src/gfx3d.blood`):**
-   Replaced the bounding-box edge-function rasterizer in `raster_tri_2d` (which walked empty bounding-box pixels and evaluated 3 edge functions per pixel across 37,000+ triangles/frame) with a Y-sorted exact scanline-span rasterizer. The inner pixel loop shrank to a tight Z-compare + write (`if iz > f[OFF_ZBUF + idx] { ... } iz += diz_dx; idx += 1`), pushing 100% of frames under `16.67 ms` with `63–80 dB` PSNR parity.
+   The old `raster_tri_2d` checked every pixel in a triangle’s bounding box. Sorting vertices by Y let the renderer visit only the span covered by the triangle on each scanline. The inner loop now compares depth, writes visible pixels and advances to the next pixel. Image comparisons against the baseline measured 63–80 dB PSNR.
 2. **Uniform 32×32 Spatial Hash Grid (`src/collision.blood`):**
    Replaced O(N²) crowd-vs-obstacle and crowd-vs-crowd scans across 3,800 agents with a stack-allocated `[i32; 6400]` uniform grid (24m cells covering `[-384, +384]`), cutting `bh_init` from `32.66 ms -> 3.48 ms` and eliminating simulation bottlenecks during heavy city gameplay.
 3. **Compact Swap-Remove Live Particle Pool (`src/sim.blood`, `src/render.blood`):**
@@ -121,7 +132,9 @@ Starting from the polished feature-complete baseline (`195,848 B` raw WASM, `51.
    - Fused depth outlines, framebuffer copy, vignette, and impact flash into a single pass (`apply_outlines_and_grade`) with pre-multiplied row vignette coefficients.
    - Eliminated per-pixel bounds-check waste in Pass 6 metaball splatting by skipping rows with `dy² >= r²` and incrementing `dx_f += 1.0`.
 
-#### Getting Under 100 KB (`195,848 B -> 99,828 B`, -49.0%)
+#### Getting under 100 KB
+
+Twelve rounds of optimization reduced the raw module from 195,848 to 99,905 bytes (49.0%). The later mobile controls build (`7d9be45`) came in at 99,828 bytes. The globe finale build (`60c80d9`) cut another 3,542 bytes.
 
 Profiling the compiled WASM with custom section/function-size tooling revealed three primary size drivers: external dependencies, `f32.const` immediates (5 bytes each—over 4,500 in the binary!), and duplicated procedural code / aggressive LLVM inlining.
 
@@ -144,7 +157,7 @@ Profiling the compiled WASM with custom section/function-size tooling revealed t
    - Merged repeated `add_bldg`, `add_prop`, and `add_crowd` call sites in `build_world` to stop LLVM from duplicating inlined entity-insertion bodies across `bh_init`.
    - Cached 36 audio state scalars in a local `[f32; 36]` array with `adv_osc`/`lpf_a` helpers and 16-bit drum bitmasks in [`src/audio.blood`](src/audio.blood).
 5. **Compiler & Binaryen Pipeline (`build.sh`):**
-   Compiles with `blood build --target wasm32-unknown-unknown --emit cdylib --opt z`, then runs `wasm-opt -Oz --flatten --rereloop -Oz --traps-never-happen --ignore-implicit-traps --converge --merge-similar-functions --reorder-functions --low-memory-unused --strip-debug --strip-producers` (with SIMD, bulk-memory, nontrapping float-to-int, sign-ext, mutable-globals, multivalue, and reference-types enabled). Adding `--traps-never-happen --ignore-implicit-traps` alone saved `1,744 B` with zero pixel diff by letting Binaryen fold provably-safe slice trap checks.
+   The city build used Blood’s `--opt z` followed by Binaryen’s `wasm-opt`. Adding `--traps-never-happen --ignore-implicit-traps` saved 1,744 bytes with no pixel differences in the benchmark. The [current build](build.sh) also pools repeated floating-point constants after Binaryen runs.
 
 #### What *Didn't* Work (Measured Lessons)
 - **Binaryen `--outlining`**: Increased `game.wasm` by `+7 KB` due to call-frame overhead.
