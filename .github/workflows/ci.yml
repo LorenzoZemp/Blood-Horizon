@@ -1,0 +1,68 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24.24.0"
+
+      - name: Cache the pinned toolchain
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/blood-horizon-toolchain
+          key: toolchain-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('toolchain.lock') }}
+
+      - name: Ensure zstd is available
+        run: |
+          if ! command -v zstd >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y zstd
+          fi
+
+      - name: Install the pinned toolchain
+        run: ./tools/install-toolchain.sh
+
+      - name: Rebuild game.wasm from source
+        run: |
+          set -euo pipefail
+          . "$HOME/.cache/blood-horizon-toolchain/env.sh"
+          cp game.wasm /tmp/game.wasm.committed
+          ./build.sh
+          echo "committed $(sha256sum /tmp/game.wasm.committed)"
+          echo "rebuilt   $(sha256sum game.wasm)"
+          if ! cmp -s game.wasm /tmp/game.wasm.committed; then
+            echo "Rebuilt game.wasm does not match the committed module." >&2
+            exit 1
+          fi
+          expected=$(awk -F= '/^GAME_WASM_SHA256=/{print $2}' toolchain.lock)
+          actual=$(sha256sum game.wasm | awk '{print $1}')
+          if [ "$actual" != "$expected" ]; then
+            echo "game.wasm SHA-256 $actual does not match toolchain.lock $expected" >&2
+            exit 1
+          fi
+
+      - name: Validate the rebuilt module
+        run: node tools/check_wasm.mjs game.wasm
+
+      - name: Run native Blood tests
+        run: |
+          set -euo pipefail
+          . "$HOME/.cache/blood-horizon-toolchain/env.sh"
+          blood test
+
+      - name: Run browser control tests
+        run: node --test tools/test_controls.mjs

@@ -1,4 +1,5 @@
 .blood/
+.toolchain/
 game.raw.wasm
 .DS_Store
 screenshots/
