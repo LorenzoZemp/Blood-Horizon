@@ -15,7 +15,6 @@ if [ -f "$TOOLCHAIN/env.sh" ]; then
   . "$TOOLCHAIN/env.sh"
 fi
 
-export PATH="$HOME/.blood/bin:$PATH"
 if [ -z "${BLOOD_CC:-}" ] && [ -x "/opt/homebrew/opt/llvm/bin/clang" ]; then
   export BLOOD_CC="/opt/homebrew/opt/llvm/bin/clang"
 fi
@@ -32,14 +31,20 @@ need_cmd() {
 
 need_version() {
   local name=$1 got=$2 want=$3
-  case "$got" in
-    *"$want"*) ;;
-    *)
-      echo "$name version mismatch: got '$got', want '$want' from toolchain.lock." >&2
-      echo "Run ./tools/install-toolchain.sh so the build uses the pinned tools." >&2
-      exit 1
-      ;;
+  # Compare the version token on the banner's first line, ignoring build metadata.
+  got=${got%%$'\n'*}
+  case "$name" in
+    blood) got=${got#blood } ;;
+    clang) got=${got#*clang version } ;;
+    wasm-ld) got=${got#LLD } ;;
+    wasm-opt) got=${got#wasm-opt version } ;;
   esac
+  got=${got%% *}
+  if [ "$got" != "$want" ]; then
+    echo "$name version mismatch: got '$got', want '$want' from toolchain.lock." >&2
+    echo "Run ./tools/install-toolchain.sh so the build uses the pinned tools." >&2
+    exit 1
+  fi
 }
 
 need_cmd blood

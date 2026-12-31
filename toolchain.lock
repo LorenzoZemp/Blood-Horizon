@@ -2,7 +2,6 @@
 # Do not float these versions.
 
 BLOOD_VERSION=0.0.21
-BLOOD_GIT=37743b769c9addf5c6ed0357caede6d6e8979992
 BLOOD_RELEASE=v0.0.21
 BLOOD_LINUX_X86_64_URL=https://github.com/anomalyco/blood/releases/download/v0.0.21/blood-0.0.21-linux-x86_64.tar.gz
 BLOOD_LINUX_X86_64_SHA256=d04da5052614a835d88a8b8f8e6a49d1a0351bdb8d20b0428f71d397247ab53c
@@ -12,7 +11,6 @@ BLOOD_MACOS_ARM64_URL=https://github.com/anomalyco/blood/releases/download/v0.0.
 BLOOD_MACOS_ARM64_SHA256=6e9ab48ee402bbec2d22ac5fcf414ab01d2fe5faec5a52c6204df1d299245f5a
 
 LLVM_VERSION=23.1.8
-LLVM_GIT=8bd1f7f0e77138b8a5a310dd1d74e74510aa32a3
 LLVM_LINUX_X64_URL=https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.8/LLVM-23.1.8-Linux-X64.tar.zst
 LLVM_LINUX_X64_SHA256=d14d3b1a4aa77813d489e79ea27c9dd8f9d560f6be416ece307dffaf8e3a4c0b
 LLVM_LINUX_ARM64_URL=https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.8/LLVM-23.1.8-Linux-ARM64.tar.zst
@@ -20,7 +18,6 @@ LLVM_LINUX_ARM64_SHA256=788ba56506544d98bb5a29e59ac1c80055d879faeb5b1c6c74c199a3
 
 BINARYEN_VERSION=134
 BINARYEN_TAG=version_134.a
-BINARYEN_GIT=96cb28d3fa8d8a3cb2165579b1543f8f19eeea5f
 BINARYEN_LINUX_X86_64_URL=https://github.com/WebAssembly/binaryen/releases/download/version_134.a/binaryen-version_134.a-x86_64-linux.tar.gz
 BINARYEN_LINUX_X86_64_SHA256=1d36402f83ccef82f7d53ed5cc4a1f55b73b4e9e141e469397cdcdc33d46f6dd
 BINARYEN_LINUX_ARM64_URL=https://github.com/WebAssembly/binaryen/releases/download/version_134.a/binaryen-version_134.a-aarch64-linux.tar.gz
@@ -29,4 +26,3 @@ BINARYEN_MACOS_ARM64_URL=https://github.com/WebAssembly/binaryen/releases/downlo
 BINARYEN_MACOS_ARM64_SHA256=59b85a599916ea2956cf2cd83d7daf26911b3aa695c2102bb1daf39b818d732c
 
 GAME_WASM_SHA256=175531f7bef975fe3c4baf223323cb43118d0d34196bbd07fe113d241de0ef81
-GAME_WASM_BYTES=96286
