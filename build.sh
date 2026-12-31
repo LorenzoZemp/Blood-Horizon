@@ -1,5 +1,20 @@
 #!/usr/bin/env bash
 set -euo pipefail
+
+ROOT=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
+cd "$ROOT"
+
+# shellcheck disable=SC1091
+set -a
+. "$ROOT/toolchain.lock"
+set +a
+
+TOOLCHAIN=${BLOOD_HORIZON_TOOLCHAIN:-"$HOME/.cache/blood-horizon-toolchain"}
+if [ -f "$TOOLCHAIN/env.sh" ]; then
+  # shellcheck disable=SC1091
+  . "$TOOLCHAIN/env.sh"
+fi
+
 export PATH="$HOME/.blood/bin:$PATH"
 if [ -z "${BLOOD_CC:-}" ] && [ -x "/opt/homebrew/opt/llvm/bin/clang" ]; then
   export BLOOD_CC="/opt/homebrew/opt/llvm/bin/clang"
@@ -8,13 +23,53 @@ if [ -z "${BLOOD_WASM_LD:-}" ] && [ -x "/opt/homebrew/opt/lld/bin/wasm-ld" ]; th
   export BLOOD_WASM_LD="/opt/homebrew/opt/lld/bin/wasm-ld"
 fi
 
+need_cmd() {
+  if ! command -v "$1" >/dev/null 2>&1; then
+    echo "Missing $1. Run ./tools/install-toolchain.sh and retry." >&2
+    exit 1
+  fi
+}
+
+need_version() {
+  local name=$1 got=$2 want=$3
+  case "$got" in
+    *"$want"*) ;;
+    *)
+      echo "$name version mismatch: got '$got', want '$want' from toolchain.lock." >&2
+      echo "Run ./tools/install-toolchain.sh so the build uses the pinned tools." >&2
+      exit 1
+      ;;
+  esac
+}
+
+need_cmd blood
+need_cmd python3
+need_cmd gzip
+if [ -n "${BLOOD_CC:-}" ]; then
+  CLANG=$BLOOD_CC
+else
+  need_cmd clang
+  CLANG=clang
+fi
+if [ -n "${BLOOD_WASM_LD:-}" ]; then
+  WASM_LD=$BLOOD_WASM_LD
+else
+  need_cmd wasm-ld
+  WASM_LD=wasm-ld
+fi
+
+need_version blood "$(blood --version)" "$BLOOD_VERSION"
+need_version clang "$("$CLANG" --version)" "$LLVM_VERSION"
+need_version wasm-ld "$("$WASM_LD" --version)" "$LLVM_VERSION"
+
 if [ "${USE_WASM_OPT:-1}" = "1" ]; then
   for tool in wasm-opt wasm-dis wasm-as; do
     if ! command -v "$tool" >/dev/null 2>&1; then
-      echo "Missing $tool. Install Binaryen or use USE_WASM_OPT=0 for a debug build." >&2
+      echo "Missing $tool. Run ./tools/install-toolchain.sh or use USE_WASM_OPT=0 for a debug build." >&2
       exit 1
     fi
   done
+  need_version wasm-opt "$(wasm-opt --version)" "$BINARYEN_VERSION"
 fi
 
 echo "Building game.wasm with Blood (--target wasm32-unknown-unknown --emit cdylib --opt z)..."

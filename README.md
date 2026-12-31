@@ -11,11 +11,11 @@ The checked-in [game.wasm](game.wasm) is **96.29 KB**. The default build require
 | Output | Bytes |
 | --- | ---: |
 | Raw `game.wasm` | 96,286 |
-| `game.wasm` compressed with `gzip -9 -n` | 53,374 |
+| `game.wasm` compressed with `gzip -9 -n` | 53,410 |
 | Local server files (`index.html` and `game.wasm`, uncompressed) | 111,566 |
 | Standalone HTML with the compressed game embedded as Base64 | 86,586 |
 
-Blood 0.0.21 and Binaryen 134 produced this module. To check the sizes without rebuilding, run these commands from the repository root.
+Blood 0.0.21, LLVM 23.1.8 and Binaryen 134 produced this module. The exact archives and SHA-256 digests live in [toolchain.lock](toolchain.lock). To check the sizes without rebuilding, run these commands from the repository root.
 
 ```sh
 wc -c game.wasm index.html
@@ -59,12 +59,17 @@ Timing depends on the route you take. Growth per swallow adjusts to elapsed play
 
 ## Build and test
 
-Install Blood with LLVM `clang` and `wasm-ld`, [Binaryen](https://github.com/WebAssembly/binaryen) with `wasm-opt`, `wasm-dis` and `wasm-as`, Python 3 and gzip. The build also looks for Blood in `~/.blood/bin`.
+Install the pinned toolchain, then build. [toolchain.lock](toolchain.lock) records Blood 0.0.21 (`anomalyco/blood` at `37743b769c9addf5c6ed0357caede6d6e8979992`), LLVM 23.1.8 and Binaryen 134 (`version_134.a`), with SHA-256 digests for each archive. On Linux the installer unpacks the official LLVM binaries. On macOS it installs the same Blood and Binaryen archives and expects Homebrew `clang` and `wasm-ld` 23.1.8.
 
 ```sh
+./tools/install-toolchain.sh
 ./build.sh
 blood test
+node tools/check_wasm.mjs game.wasm
+node --test tools/test_controls.mjs
 ```
+
+GitHub Actions runs that same rebuild on every pull request and push. The job fails if the rebuilt module is not byte-for-byte identical to the committed [game.wasm](game.wasm). The live Cloudflare deploy still copies the committed `index.html` and `game.wasm`; it does not rebuild from source.
 
 [build.sh](build.sh) compiles for `wasm32-unknown-unknown` using `--opt z`. After Binaryen optimizes the module, [pool_floats.py](tools/pool_floats.py) moves frequent five-byte `f32.const` instructions into private immutable globals. Sharing the original literals across functions keeps their exact values and saves space. The assembler validates the result before the size check replaces `game.wasm`.
 
